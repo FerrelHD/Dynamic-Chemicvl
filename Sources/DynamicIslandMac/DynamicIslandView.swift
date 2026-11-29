@@ -263,6 +263,7 @@ public struct DynamicIslandView: View {
     @State private var isHoveringLyrics: Bool = false
     @State private var showOnlyActiveTodos: Bool = false
     @State private var lastTabSwipeTime: Date = Date.distantPast
+    @State private var hoveredDotLabel: String? = nil
     
     public init(state: IslandState = .shared) {
         self.state = state
@@ -1285,18 +1286,34 @@ public struct DynamicIslandView: View {
         HStack(spacing: 6) {
             ForEach(Array(IslandTab.allCases.enumerated()), id: \.element) { index, tab in
                 let isCurrent = (state.activeTab == tab)
+                let isHovered = (hoveredDotLabel == tab.rawValue)
                 Button(action: {
                     state.switchToTab(tab)
                 }) {
                     Capsule()
-                        .fill(isCurrent ? Color.white : Color.white.opacity(0.40))
-                        .frame(width: isCurrent ? 14 : 5, height: 5)
+                        .fill(isCurrent ? Color.white : Color.white.opacity(isHovered ? 0.78 : 0.40))
+                        .frame(width: isCurrent ? 14 : (isHovered ? 7 : 5), height: 5)
                         .shadow(color: isCurrent ? Color.white.opacity(0.35) : Color.clear, radius: 2)
                         .animation(state.animationStyle.springAnimation, value: isCurrent)
+                        .animation(.easeInOut(duration: 0.14), value: isHovered)
                         .frame(width: 18, height: 18)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { hovering in
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        if hovering {
+                            hoveredDotLabel = tab.rawValue
+                        } else if hoveredDotLabel == tab.rawValue {
+                            hoveredDotLabel = nil
+                        }
+                    }
+                }
+                .overlay(alignment: .top) {
+                    if isHovered {
+                        dotTooltipPill(tab.rawValue)
+                    }
+                }
             }
             
             // Subtle Dot Separator
@@ -1306,20 +1323,56 @@ public struct DynamicIslandView: View {
                 .padding(.horizontal, 2)
             
             // Settings Icon Button (Opens Dedicated Settings Window)
+            let isSettingsHovered = (hoveredDotLabel == "Settings")
             Button(action: {
                 SettingsWindowManager.shared.showSettings()
                 state.triggerHaptic(.generic)
             }) {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 8.5, weight: .bold))
-                    .foregroundColor(Color.white.opacity(0.40))
+                    .foregroundColor(Color.white.opacity(isSettingsHovered ? 0.85 : 0.40))
                     .frame(width: 14, height: 14)
                     .frame(width: 20, height: 18)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    if hovering {
+                        hoveredDotLabel = "Settings"
+                    } else if hoveredDotLabel == "Settings" {
+                        hoveredDotLabel = nil
+                    }
+                }
+            }
+            .overlay(alignment: .top) {
+                if isSettingsHovered {
+                    dotTooltipPill("Settings")
+                }
+            }
         }
         .frame(height: 18)
+    }
+    
+    private func dotTooltipPill(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+            .foregroundColor(.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(
+                Capsule()
+                    .fill(Color(white: 0.14).opacity(0.95))
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.white.opacity(0.16), lineWidth: 0.75)
+                    )
+            )
+            .shadow(color: .black.opacity(0.45), radius: 4, x: 0, y: 2)
+            .fixedSize()
+            .offset(y: -22)
+            .allowsHitTesting(false)
+            .transition(.opacity.combined(with: .scale(scale: 0.92)))
     }
     
     // MARK: - Tab 1: System Monitor & Hardware Vitals (2x2 Grid + Quick Controls) - Apple Monochrome Minimalist
