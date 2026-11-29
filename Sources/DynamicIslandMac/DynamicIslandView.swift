@@ -283,7 +283,7 @@ public struct DynamicIslandView: View {
     }
     
     private var bottomRadius: CGFloat {
-        if state.isShowingBatteryHUD || state.isShowingWifiHUD || state.isShowingBluetoothHUD || state.isShowingVolumeHUD || state.activeChatNotification != nil {
+        if state.isShowingPillHUD || state.activeChatNotification != nil {
             return 16
         }
         if state.isShowingCapsLockHUD {
@@ -307,7 +307,7 @@ public struct DynamicIslandView: View {
         if state.mode == .expanded {
             return 15 // Silky smooth Apple G2 concave ear fillets
         }
-        if state.isShowingBatteryHUD || state.isShowingWifiHUD || state.isShowingBluetoothHUD || state.isShowingVolumeHUD || state.activeChatNotification != nil {
+        if state.isShowingPillHUD || state.activeChatNotification != nil {
             return 11
         }
         return 9 // Sleek, organic concave ears in compact mode
@@ -438,6 +438,9 @@ public struct DynamicIslandView: View {
                     } else if state.isShowingCapsLockHUD {
                         capsLockHUDContent
                             .transition(.opacity)
+                    } else if state.isShowingTimerDoneHUD {
+                        timerDoneHUDContent
+                            .transition(.opacity)
                     } else if let chat = state.activeChatNotification {
                         chatNotificationContent(chat: chat)
                             .transition(.opacity)
@@ -494,6 +497,7 @@ public struct DynamicIslandView: View {
         .animation(.easeInOut(duration: 0.20), value: state.isShowingWifiHUD)
         .animation(.easeInOut(duration: 0.20), value: state.isShowingBluetoothHUD)
         .animation(.easeInOut(duration: 0.20), value: state.isShowingCapsLockHUD)
+        .animation(.easeInOut(duration: 0.20), value: state.isShowingTimerDoneHUD)
         .animation(.easeInOut(duration: 0.18), value: state.shelfSegment)
         .animation(.easeInOut(duration: 0.20), value: state.activeChatNotification != nil)
         .padding(.top, 0)
@@ -760,6 +764,60 @@ public struct DynamicIslandView: View {
             Spacer()
         }
         .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+    
+    // MARK: - Timer Completion Floating HUD
+    private var timerDoneHUDContent: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(Color.orange.opacity(0.22))
+                    .frame(width: 24, height: 24)
+                
+                Image(systemName: "timer")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .foregroundColor(.orange)
+            }
+            
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Time's Up!")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                
+                Text("\(state.timerSelectedMinutes)m timer finished")
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.68))
+                    .lineLimit(1)
+            }
+            
+            Spacer(minLength: 4)
+            
+            HStack(spacing: 6) {
+                Button(action: { state.restartTimerFromHUD() }) {
+                    Text("Restart")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Color.orange)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(BouncyButtonStyle())
+                
+                Button(action: { state.dismissTimerDoneHUD() }) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.white.opacity(0.75))
+                        .frame(width: 20, height: 20)
+                        .background(Color.white.opacity(0.14))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(BouncyButtonStyle())
+            }
+        }
+        .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
     
@@ -2155,7 +2213,7 @@ public struct DynamicIslandView: View {
     
     // MARK: - Tab: Dedicated Timer (Horizontal Ruler Dial, OLED True Black)
     private var timerTabView: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             // Upper: Horizontal Draggable Ruler Dial
             RulerDialView(
                 selectedMinutes: Binding(
@@ -2164,9 +2222,39 @@ public struct DynamicIslandView: View {
                 ),
                 isEnabled: !state.isTimerRunning
             )
-            .padding(.top, 4)
+            .padding(.top, 2)
             
-            Spacer(minLength: 4)
+            // Quick Preset Chips
+            HStack(spacing: 6) {
+                ForEach([5, 15, 25, 45], id: \.self) { mins in
+                    let isSelected = (state.timerSelectedMinutes == mins)
+                    Button(action: {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.76)) {
+                            state.setTimerMinutes(mins)
+                        }
+                        state.triggerHaptic(.alignment)
+                    }) {
+                        Text("\(mins)m")
+                            .font(.system(size: 10, weight: isSelected ? .bold : .semibold, design: .rounded))
+                            .foregroundColor(isSelected ? .orange : .white.opacity(0.72))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule()
+                                    .fill(isSelected ? Color.orange.opacity(0.20) : Color.white.opacity(0.08))
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(isSelected ? Color.orange.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 0.75)
+                                    )
+                            )
+                    }
+                    .buttonStyle(BouncyButtonStyle())
+                    .disabled(state.isTimerRunning)
+                    .opacity(state.isTimerRunning ? 0.45 : 1.0)
+                }
+            }
+            
+            Spacer(minLength: 2)
             
             // Lower: Controls & Big Digital Display
             HStack(alignment: .center) {

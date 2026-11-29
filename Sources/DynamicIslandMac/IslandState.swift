@@ -360,7 +360,7 @@ public class IslandState: ObservableObject {
         if activeChatNotification != nil || activeCallNotification != nil || activeAirDropNotification != nil { return true }
         if mascotModel.isGreetingActive { return true }
         if mode == .expanded { return true }
-        if isShowingVolumeHUD || isShowingBatteryHUD || isShowingWifiHUD || isShowingBluetoothHUD || isShowingCapsLockHUD { return true }
+        if isShowingPillHUD || isShowingCapsLockHUD { return true }
         
         // Auto-Hide when an app is Fullscreen (only reveal on hover peek)
         if isFullScreenAppActive {
@@ -420,7 +420,7 @@ public class IslandState: ObservableObject {
         if activeChatNotification != nil {
             return (width: 360, height: 42)
         }
-        if isShowingBatteryHUD || isShowingWifiHUD || isShowingBluetoothHUD || isShowingVolumeHUD {
+        if isShowingPillHUD {
             return (width: 315, height: 42)
         }
         if isShowingCapsLockHUD {
@@ -504,6 +504,14 @@ public class IslandState: ObservableObject {
     @Published public var isShowingCapsLockHUD: Bool = false
     @Published public var isCapsLockOn: Bool = false
     private var capsLockHUDWorkItem: DispatchWorkItem?
+    
+    // Timer Completion HUD overlay
+    @Published public var isShowingTimerDoneHUD: Bool = false
+    private var timerDoneHUDWorkItem: DispatchWorkItem?
+    
+    public var isShowingPillHUD: Bool {
+        isShowingVolumeHUD || isShowingBatteryHUD || isShowingWifiHUD || isShowingBluetoothHUD || isShowingTimerDoneHUD
+    }
     
     // Control Center Status
     @Published public var isWifiOn: Bool = true
@@ -915,6 +923,9 @@ public class IslandState: ObservableObject {
     public func toggleExpand() {
         if isShowingVolumeHUD {
             isShowingVolumeHUD = false
+        }
+        if isShowingTimerDoneHUD {
+            dismissTimerDoneHUD(resetRemaining: false)
         }
         refreshControlStatus()
         
@@ -1744,6 +1755,13 @@ public class IslandState: ObservableObject {
     }
     
     public func toggleTimer() {
+        if isShowingTimerDoneHUD {
+            dismissTimerDoneHUD(resetRemaining: false)
+        }
+        if !isTimerRunning && timerRemainingSeconds == 0 {
+            timerRemainingSeconds = timerSelectedMinutes * 60
+            timerTotalSeconds = timerSelectedMinutes * 60
+        }
         isTimerRunning.toggle()
         updateTimerRunner()
     }
@@ -1762,10 +1780,55 @@ public class IslandState: ObservableObject {
     }
     
     public func resetTimer() {
+        if isShowingTimerDoneHUD {
+            dismissTimerDoneHUD(resetRemaining: false)
+        }
         isTimerRunning = false
         updateTimerRunner()
         timerTotalSeconds = timerSelectedMinutes * 60
         timerRemainingSeconds = timerSelectedMinutes * 60
+    }
+    
+    public func triggerTimerDoneHUD() {
+        timerDoneHUDWorkItem?.cancel()
+        if mode == .expanded {
+            stopSystemStatsTimer()
+            mode = .compact
+            isShowingSettings = false
+        }
+        withAnimation(.easeInOut(duration: 0.20)) {
+            isShowingTimerDoneHUD = true
+        }
+        let work = DispatchWorkItem { [weak self] in
+            self?.dismissTimerDoneHUD()
+        }
+        timerDoneHUDWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7.0, execute: work)
+    }
+    
+    public func dismissTimerDoneHUD(resetRemaining: Bool = true) {
+        timerDoneHUDWorkItem?.cancel()
+        timerDoneHUDWorkItem = nil
+        withAnimation(.easeInOut(duration: 0.20)) {
+            isShowingTimerDoneHUD = false
+        }
+        if resetRemaining && !isTimerRunning && timerRemainingSeconds == 0 {
+            timerTotalSeconds = timerSelectedMinutes * 60
+            timerRemainingSeconds = timerSelectedMinutes * 60
+        }
+    }
+    
+    public func restartTimerFromHUD() {
+        timerDoneHUDWorkItem?.cancel()
+        timerDoneHUDWorkItem = nil
+        withAnimation(.easeInOut(duration: 0.20)) {
+            isShowingTimerDoneHUD = false
+        }
+        timerTotalSeconds = timerSelectedMinutes * 60
+        timerRemainingSeconds = timerSelectedMinutes * 60
+        isTimerRunning = true
+        updateTimerRunner()
+        triggerHaptic(.alignment)
     }
     
     private func updateTimerRunner() {
@@ -1781,6 +1844,8 @@ public class IslandState: ObservableObject {
                             self.isTimerRunning = false
                             self.updateTimerRunner()
                             NSSound.beep()
+                            self.triggerHaptic(.levelChange)
+                            self.triggerTimerDoneHUD()
                         }
                     }
             }
