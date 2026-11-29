@@ -772,12 +772,12 @@ public struct DynamicIslandView: View {
         HStack(spacing: 10) {
             ZStack {
                 Circle()
-                    .fill(Color.orange.opacity(0.22))
+                    .fill(Color.orange)
                     .frame(width: 24, height: 24)
                 
                 Image(systemName: "timer")
                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.orange)
+                    .foregroundColor(.white)
             }
             
             VStack(alignment: .leading, spacing: 1) {
@@ -809,9 +809,9 @@ public struct DynamicIslandView: View {
                 Button(action: { state.dismissTimerDoneHUD() }) {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundColor(.white.opacity(0.75))
+                        .foregroundColor(.white.opacity(0.85))
                         .frame(width: 20, height: 20)
-                        .background(Color.white.opacity(0.14))
+                        .background(Color(white: 0.18))
                         .clipShape(Circle())
                 }
                 .buttonStyle(BouncyButtonStyle())
@@ -1420,10 +1420,10 @@ public struct DynamicIslandView: View {
             .padding(.vertical, 2.5)
             .background(
                 Capsule()
-                    .fill(Color(white: 0.14).opacity(0.95))
+                    .fill(Color(white: 0.16))
                     .overlay(
                         Capsule()
-                            .stroke(Color.white.opacity(0.16), lineWidth: 0.75)
+                            .stroke(Color(white: 0.26), lineWidth: 0.5)
                     )
             )
             .shadow(color: .black.opacity(0.45), radius: 4, x: 0, y: 2)
@@ -1573,8 +1573,7 @@ public struct DynamicIslandView: View {
                 quickControlPill(
                     icon: state.isCaffeinated ? "cup.and.saucer.fill" : "cup.and.saucer",
                     title: "Keep Awake",
-                    isActive: state.isCaffeinated,
-                    activeColor: .orange
+                    isActive: state.isCaffeinated
                 ) {
                     state.toggleCaffeinate()
                 }
@@ -1582,8 +1581,7 @@ public struct DynamicIslandView: View {
                 quickControlPill(
                     icon: state.isDarkMode ? "moon.fill" : "sun.max.fill",
                     title: state.isDarkMode ? "Dark Mode" : "Light Mode",
-                    isActive: state.isDarkMode,
-                    activeColor: Color(red: 0.35, green: 0.65, blue: 1.0)
+                    isActive: state.isDarkMode
                 ) {
                     state.toggleDarkMode()
                 }
@@ -1591,8 +1589,7 @@ public struct DynamicIslandView: View {
                 quickControlPill(
                     icon: state.isDNDOn ? "moon.zzz.fill" : "bell.slash",
                     title: "Focus",
-                    isActive: state.isDNDOn,
-                    activeColor: Color(red: 0.62, green: 0.45, blue: 0.98)
+                    isActive: state.isDNDOn
                 ) {
                     state.toggleDND()
                 }
@@ -1600,8 +1597,7 @@ public struct DynamicIslandView: View {
                 quickControlPill(
                     icon: "lock.fill",
                     title: "Lock",
-                    isActive: false,
-                    activeColor: .white
+                    isActive: false
                 ) {
                     state.lockScreen()
                 }
@@ -1613,17 +1609,16 @@ public struct DynamicIslandView: View {
         icon: String,
         title: String,
         isActive: Bool,
-        activeColor: Color,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundColor(isActive ? activeColor : .white.opacity(0.72))
+                    .foregroundColor(isActive ? .black : .white.opacity(0.80))
                 Text(title)
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundColor(isActive ? .white : .white.opacity(0.80))
+                    .foregroundColor(isActive ? .black : .white.opacity(0.85))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
@@ -1631,11 +1626,7 @@ public struct DynamicIslandView: View {
             .padding(.horizontal, 6)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isActive ? activeColor.opacity(0.20) : Color.white.opacity(0.07))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .stroke(isActive ? activeColor.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 0.75)
-                    )
+                    .fill(isActive ? Color.white : Color(white: 0.14))
             )
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
@@ -2236,16 +2227,12 @@ public struct DynamicIslandView: View {
                     }) {
                         Text("\(mins)m")
                             .font(.system(size: 10, weight: isSelected ? .bold : .semibold, design: .rounded))
-                            .foregroundColor(isSelected ? .orange : .white.opacity(0.72))
+                            .foregroundColor(isSelected ? .white : .white.opacity(0.82))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 3.5)
                             .background(
                                 Capsule()
-                                    .fill(isSelected ? Color.orange.opacity(0.20) : Color.white.opacity(0.08))
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(isSelected ? Color.orange.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 0.75)
-                                    )
+                                    .fill(isSelected ? Color.orange : Color(white: 0.14))
                             )
                     }
                     .buttonStyle(BouncyButtonStyle())
