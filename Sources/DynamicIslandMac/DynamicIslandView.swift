@@ -1322,9 +1322,9 @@ public struct DynamicIslandView: View {
         .frame(height: 18)
     }
     
-    // MARK: - Tab 1: System Monitor & Hardware Vitals (2x2 Grid) - Apple Monochrome Minimalist
+    // MARK: - Tab 1: System Monitor & Hardware Vitals (2x2 Grid + Quick Controls) - Apple Monochrome Minimalist
     private var systemStatsTabView: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 7) {
             // Row 1: CPU & RAM
             HStack(spacing: 8) {
                 // CPU Card
@@ -1456,7 +1456,79 @@ public struct DynamicIslandView: View {
                         )
                 )
             }
+            
+            // Row 3: Quick System Controls Strip
+            HStack(spacing: 7) {
+                quickControlPill(
+                    icon: state.isCaffeinated ? "cup.and.saucer.fill" : "cup.and.saucer",
+                    title: "Keep Awake",
+                    isActive: state.isCaffeinated,
+                    activeColor: .orange
+                ) {
+                    state.toggleCaffeinate()
+                }
+                
+                quickControlPill(
+                    icon: state.isDarkMode ? "moon.fill" : "sun.max.fill",
+                    title: state.isDarkMode ? "Dark Mode" : "Light Mode",
+                    isActive: state.isDarkMode,
+                    activeColor: Color(red: 0.35, green: 0.65, blue: 1.0)
+                ) {
+                    state.toggleDarkMode()
+                }
+                
+                quickControlPill(
+                    icon: state.isDNDOn ? "moon.zzz.fill" : "bell.slash",
+                    title: "Focus",
+                    isActive: state.isDNDOn,
+                    activeColor: Color(red: 0.62, green: 0.45, blue: 0.98)
+                ) {
+                    state.toggleDND()
+                }
+                
+                quickControlPill(
+                    icon: "lock.fill",
+                    title: "Lock",
+                    isActive: false,
+                    activeColor: .white
+                ) {
+                    state.lockScreen()
+                }
+            }
         }
+    }
+    
+    private func quickControlPill(
+        icon: String,
+        title: String,
+        isActive: Bool,
+        activeColor: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(isActive ? activeColor : .white.opacity(0.72))
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundColor(isActive ? .white : .white.opacity(0.80))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isActive ? activeColor.opacity(0.20) : Color.white.opacity(0.07))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .stroke(isActive ? activeColor.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 0.75)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(BouncyButtonStyle())
     }
     
     private func statCard(
