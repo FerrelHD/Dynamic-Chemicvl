@@ -1612,230 +1612,237 @@ public struct DynamicIslandView: View {
             .transition(.opacity.combined(with: .scale(scale: 0.92)))
     }
     
-    // MARK: - Tab 1: System Monitor & Hardware Vitals (2x2 Grid + Quick Controls) - Apple Monochrome Minimalist
+    // MARK: - Tab 1: System Monitor & Quick Control Center Split (Asymmetric Vitals + 2x3 Grid)
     private var systemStatsTabView: some View {
-        VStack(spacing: 7) {
-            if state.isCameraMirrorActive {
-                CameraMirrorCardView(
-                    isMicMuted: state.isMicMuted,
-                    isMicInUse: state.isMicActiveInUse,
-                    onClose: { state.stopCameraMirror() }
-                )
-            } else {
-                // Row 1: CPU & RAM
-                HStack(spacing: 8) {
-                    // CPU Card
-                    statCard(
-                        icon: "cpu",
-                        iconColor: .white.opacity(0.85),
-                        title: "CPU Load",
-                        value: "\(state.currentSystemStats.cpuPercent)%",
-                        progress: Double(state.currentSystemStats.cpuPercent) / 100.0,
-                        progressColor: state.currentSystemStats.cpuPercent > 85 ? Color.orange : Color.white.opacity(0.85),
-                        subtitle: state.currentSystemStats.cpuPercent > 85 ? "High Activity" : "Normal Load",
-                        subtitleColor: state.currentSystemStats.cpuPercent > 85 ? Color.orange : Color.white.opacity(0.60)
+        HStack(spacing: 8) {
+            // Left Column: Hardware Vitals (or Live Camera Mirror)
+            Group {
+                if state.isCameraMirrorActive {
+                    CameraMirrorCardView(
+                        isMicMuted: state.isMicMuted,
+                        isMicInUse: state.isMicActiveInUse,
+                        onClose: { state.stopCameraMirror() }
                     )
-                    
-                    // RAM Card
-                    statCard(
-                        icon: "memorychip",
-                        iconColor: .white.opacity(0.85),
-                        title: "Memory",
-                        value: "\(state.currentSystemStats.ramPercent)%",
-                        progress: Double(state.currentSystemStats.ramPercent) / 100.0,
-                        progressColor: state.currentSystemStats.ramPercent > 85 ? Color.orange : Color.white.opacity(0.85),
-                        subtitle: String(format: "%.1f / %.1f GB", state.currentSystemStats.ramUsedGB, state.currentSystemStats.ramTotalGB),
-                        subtitleColor: Color.white.opacity(0.60)
-                    )
-                }
-                
-                // Row 2: Live Network Bandwidth & Storage/Battery
-                HStack(spacing: 8) {
-                    // Network Card
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.up.arrow.down")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundColor(.white.opacity(0.85))
-                            Text("Network Speed")
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                .foregroundColor(.white.opacity(0.70))
-                            Spacer()
-                            Circle()
-                                .fill(Color.white.opacity(0.50))
-                                .frame(width: 5, height: 5)
-                        }
-                        
+                } else {
+                    VStack(spacing: 8) {
+                        // Top Row: Hero CPU & RAM Cards
                         HStack(spacing: 8) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.down")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(.white.opacity(0.65))
-                                Text(state.currentSystemStats.downloadSpeed)
-                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                            statCard(
+                                icon: "cpu",
+                                iconColor: .white.opacity(0.82),
+                                title: "CPU",
+                                value: "\(state.currentSystemStats.cpuPercent)%",
+                                progress: Double(state.currentSystemStats.cpuPercent) / 100.0,
+                                progressColor: state.currentSystemStats.cpuPercent > 85 ? Color.orange : Color.white,
+                                subtitle: state.currentSystemStats.cpuPercent > 85 ? "High Activity" : "Normal Load",
+                                subtitleColor: state.currentSystemStats.cpuPercent > 85 ? Color.orange : Color.white.opacity(0.55)
+                            )
+                            
+                            statCard(
+                                icon: "memorychip",
+                                iconColor: .white.opacity(0.82),
+                                title: "RAM",
+                                value: "\(state.currentSystemStats.ramPercent)%",
+                                progress: Double(state.currentSystemStats.ramPercent) / 100.0,
+                                progressColor: state.currentSystemStats.ramPercent > 85 ? Color.orange : Color.white,
+                                subtitle: String(format: "%.1f / %.0f GB", state.currentSystemStats.ramUsedGB, state.currentSystemStats.ramTotalGB),
+                                subtitleColor: Color.white.opacity(0.55)
+                            )
+                        }
+                        .frame(maxHeight: .infinity)
+                        
+                        // Bottom Unified Card: Live Network & Disk/Power
+                        VStack(spacing: 0) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.up.arrow.down")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundColor(.white.opacity(0.75))
+                                Text("Network")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundColor(.white.opacity(0.72))
+                                
+                                Spacer(minLength: 4)
+                                
+                                HStack(spacing: 8) {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "arrow.down")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundColor(.white.opacity(0.60))
+                                        Text(state.currentSystemStats.downloadSpeed)
+                                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                                            .monospacedDigit()
+                                            .foregroundColor(.white)
+                                            .lineLimit(1)
+                                    }
+                                    
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "arrow.up")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                            .foregroundColor(.white.opacity(0.60))
+                                        Text(state.currentSystemStats.uploadSpeed)
+                                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                                            .monospacedDigit()
+                                            .foregroundColor(.white)
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
+                            
+                            Divider()
+                                .background(Color.white.opacity(0.08))
+                                .padding(.vertical, 6)
+                            
+                            HStack(spacing: 6) {
+                                Image(systemName: "internaldrive")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundColor(.white.opacity(0.75))
+                                Text(String(format: "%.0f GB free", state.currentSystemStats.diskFreeGB))
+                                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
                                     .monospacedDigit()
                                     .foregroundColor(.white)
+                                    .lineLimit(1)
+                                Text(String(format: "of %.0f", state.currentSystemStats.diskTotalGB))
+                                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                                    .foregroundColor(.white.opacity(0.48))
+                                    .lineLimit(1)
+                                
+                                Spacer(minLength: 4)
+                                
+                                HStack(spacing: 3.5) {
+                                    Image(systemName: state.isBatteryCharging ? "bolt.fill" : (state.isPowerPlugged ? "powerplug.fill" : "battery.100"))
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundColor(
+                                            state.isBatteryCharging
+                                                ? Color(red: 0.18, green: 0.85, blue: 0.38)
+                                                : (state.batteryLevel <= 20 ? Color(red: 0.95, green: 0.28, blue: 0.28) : .white.opacity(0.75))
+                                        )
+                                    Text("\(state.batteryLevel)%")
+                                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                        .monospacedDigit()
+                                        .foregroundColor(state.batteryLevel <= 20 ? Color(red: 0.95, green: 0.28, blue: 0.28) : .white)
+                                }
                             }
-                            Spacer()
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.up")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(.white.opacity(0.65))
-                                Text(state.currentSystemStats.uploadSpeed)
-                                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                                    .monospacedDigit()
-                                    .foregroundColor(.white)
-                            }
                         }
-                        
-                        HStack {
-                            Text("Live Bandwidth")
-                                .font(.system(size: 9, weight: .medium, design: .rounded))
-                                .foregroundColor(.white.opacity(0.60))
-                            Spacer()
-                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color(white: 0.11))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(Color.white.opacity(0.08), lineWidth: 0.75)
+                                )
+                        )
                     }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(0.07))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(Color.white.opacity(0.08), lineWidth: 0.75)
-                            )
-                    )
-                    
-                    // Storage & Battery Card
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "internaldrive")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundColor(.white.opacity(0.85))
-                            Text("Disk & Power")
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                .foregroundColor(.white.opacity(0.70))
-                            Spacer()
-                            Text("\(state.batteryLevel)%")
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundColor(state.batteryLevel <= 20 ? Color.red : .white)
-                        }
-                        
-                        HStack {
-                            Text(String(format: "%.0f GB Free", state.currentSystemStats.diskFreeGB))
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundColor(.white)
-                            Spacer()
-                            Text(String(format: "of %.0f GB", state.currentSystemStats.diskTotalGB))
-                                .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                                .foregroundColor(.white.opacity(0.60))
-                        }
-                        
-                        HStack(spacing: 4) {
-                            Image(systemName: state.isBatteryCharging ? "bolt.fill" : (state.isPowerPlugged ? "powerplug.fill" : "battery.100"))
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundColor(.white.opacity(0.70))
-                            Text(state.isBatteryCharging ? "Charging" : (state.isPowerPlugged ? "Power Connected" : "On Battery"))
-                                .font(.system(size: 9, weight: .medium, design: .rounded))
-                                .foregroundColor(.white.opacity(0.60))
-                            Spacer()
-                        }
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(0.07))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(Color.white.opacity(0.08), lineWidth: 0.75)
-                            )
-                    )
                 }
             }
+            .frame(width: 256)
+            .frame(maxHeight: .infinity)
             
-            // Row 3: Quick System Controls Strip (6 solid pills)
-            HStack(spacing: 5) {
-                quickControlPill(
-                    icon: state.isCaffeinated ? "cup.and.saucer.fill" : "cup.and.saucer",
-                    title: "Awake",
-                    isActive: state.isCaffeinated
-                ) {
-                    state.toggleCaffeinate()
+            // Right Column: 2x3 macOS Control Center Action Grid
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    controlCenterTile(
+                        icon: state.isCaffeinated ? "cup.and.saucer.fill" : "cup.and.saucer",
+                        title: "Keep Awake",
+                        isActive: state.isCaffeinated
+                    ) {
+                        state.toggleCaffeinate()
+                    }
+                    
+                    controlCenterTile(
+                        icon: state.isDarkMode ? "moon.fill" : "sun.max.fill",
+                        title: state.isDarkMode ? "Dark Mode" : "Light Mode",
+                        isActive: state.isDarkMode
+                    ) {
+                        state.toggleDarkMode()
+                    }
                 }
                 
-                quickControlPill(
-                    icon: state.isDarkMode ? "moon.fill" : "sun.max.fill",
-                    title: state.isDarkMode ? "Dark" : "Light",
-                    isActive: state.isDarkMode
-                ) {
-                    state.toggleDarkMode()
+                HStack(spacing: 6) {
+                    controlCenterTile(
+                        icon: state.isDNDOn ? "moon.zzz.fill" : "bell.slash",
+                        title: "Focus",
+                        isActive: state.isDNDOn
+                    ) {
+                        state.toggleDND()
+                    }
+                    
+                    controlCenterTile(
+                        icon: state.isMicMuted ? "mic.slash.fill" : "mic.fill",
+                        title: state.isMicMuted ? "Mic Muted" : (state.isMicActiveInUse ? "Mic Live" : "Mic"),
+                        isActive: state.isMicMuted || state.isMicActiveInUse,
+                        activeFill: state.isMicMuted ? Color(red: 0.90, green: 0.22, blue: 0.22) : Color(red: 0.18, green: 0.85, blue: 0.38),
+                        activeForeground: state.isMicMuted ? .white : .black
+                    ) {
+                        state.toggleMicMute()
+                    }
                 }
                 
-                quickControlPill(
-                    icon: state.isDNDOn ? "moon.zzz.fill" : "bell.slash",
-                    title: "Focus",
-                    isActive: state.isDNDOn
-                ) {
-                    state.toggleDND()
-                }
-                
-                quickControlPill(
-                    icon: state.isMicMuted ? "mic.slash.fill" : "mic.fill",
-                    title: state.isMicMuted ? "Muted" : "Mic",
-                    isActive: state.isMicMuted || state.isMicActiveInUse,
-                    activeFill: state.isMicMuted ? Color(red: 0.90, green: 0.22, blue: 0.22) : Color(red: 0.18, green: 0.85, blue: 0.38),
-                    activeForeground: state.isMicMuted ? .white : .black
-                ) {
-                    state.toggleMicMute()
-                }
-                
-                quickControlPill(
-                    icon: state.isCameraMirrorActive ? "video.fill" : "camera.viewfinder",
-                    title: "Mirror",
-                    isActive: state.isCameraMirrorActive
-                ) {
-                    state.toggleCameraMirror()
-                }
-                
-                quickControlPill(
-                    icon: "lock.fill",
-                    title: "Lock",
-                    isActive: false
-                ) {
-                    state.lockScreen()
+                HStack(spacing: 6) {
+                    controlCenterTile(
+                        icon: state.isCameraMirrorActive ? "video.fill" : "camera.viewfinder",
+                        title: "Mirror",
+                        isActive: state.isCameraMirrorActive
+                    ) {
+                        state.toggleCameraMirror()
+                    }
+                    
+                    controlCenterTile(
+                        icon: "lock.fill",
+                        title: "Lock",
+                        isActive: false
+                    ) {
+                        state.lockScreen()
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
     
-    private func quickControlPill(
+    private func controlCenterTile(
         icon: String,
         title: String,
         isActive: Bool,
         activeFill: Color = .white,
         activeForeground: Color = .black,
+        statusDotColor: Color? = nil,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundColor(isActive ? activeForeground : .white.opacity(0.80))
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Image(systemName: icon)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(isActive ? activeForeground : .white.opacity(0.85))
+                    Spacer(minLength: 4)
+                    if let dotColor = statusDotColor {
+                        Circle()
+                            .fill(dotColor)
+                            .frame(width: 5.5, height: 5.5)
+                    }
+                }
+                Spacer(minLength: 2)
                 Text(title)
-                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                    .foregroundColor(isActive ? activeForeground : .white.opacity(0.85))
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundColor(isActive ? activeForeground : .white.opacity(0.88))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.88)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isActive ? activeFill : Color(white: 0.14))
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isActive ? activeFill : Color(white: 0.13))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(Color.white.opacity(isActive ? 0.0 : 0.07), lineWidth: 0.75)
+                    )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(BouncyButtonStyle())
     }
@@ -1850,22 +1857,23 @@ public struct DynamicIslandView: View {
         subtitle: String,
         subtitleColor: Color
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
                     .foregroundColor(iconColor)
                 Text(title)
-                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.80))
-                Spacer()
-                Text(value)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundColor(.white)
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.72))
+                Spacer(minLength: 0)
             }
             
-            // Progress Bar
+            Text(value)
+                .font(.system(size: 19, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(.white)
+                .lineLimit(1)
+            
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
@@ -1875,20 +1883,19 @@ public struct DynamicIslandView: View {
                         .frame(width: max(4, geo.size.width * CGFloat(min(1.0, max(0.0, progress)))))
                 }
             }
-            .frame(height: 5)
+            .frame(height: 4.5)
             
-            HStack {
-                Text(subtitle)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundColor(subtitleColor)
-                Spacer()
-            }
+            Text(subtitle)
+                .font(.system(size: 9, weight: .medium, design: .rounded))
+                .foregroundColor(subtitleColor)
+                .lineLimit(1)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.08))
+                .fill(Color(white: 0.11))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(Color.white.opacity(0.08), lineWidth: 0.75)
@@ -4162,7 +4169,7 @@ private struct CameraMirrorCardView: View {
                 Spacer()
             }
         }
-        .frame(height: 134)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Color.white.opacity(0.12), lineWidth: 0.75)
