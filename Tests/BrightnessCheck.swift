@@ -34,6 +34,12 @@ struct BrightnessCheck {
 
         expect(BrightnessHelper.classifySystemDefinedKey(subtype: 8, data1: (2 << 16) | keyUpMask) == nil,
                "KeyUp events should be ignored")
+        expect(BrightnessHelper.classifySystemDefinedKey(subtype: 8, data1: (2 << 16) | keyDownMask | 0x01) == .display,
+               "Repeat keyDown display brightness event should still classify")
+        expect(BrightnessHelper.classifySystemDefinedKey(subtype: 8, data1: (21 << 16) | keyDownMask | 0x01) == .keyboard,
+               "Repeat keyDown keyboard backlight event should still classify")
+        expect(BrightnessHelper.classifySystemDefinedKey(subtype: 8, data1: (2 << 16) | keyUpMask | 0x01) == nil,
+               "KeyUp with repeat/modifier flags should remain ignored")
         expect(BrightnessHelper.classifySystemDefinedKey(subtype: 7, data1: (2 << 16) | keyDownMask) == nil,
                "Non-aux subtype should be ignored")
         expect(BrightnessHelper.classifySystemDefinedKey(subtype: 8, data1: (0 << 16) | keyDownMask) == nil,
