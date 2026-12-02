@@ -117,17 +117,24 @@ public class CameraMirrorService: ObservableObject {
 private final class CameraPreviewContainerNSView: NSView {
     let previewLayer: AVCaptureVideoPreviewLayer
 
-    init(session: AVCaptureSession) {
-        self.previewLayer = AVCaptureVideoPreviewLayer(session: session)
+    init(session: AVCaptureSession?) {
+        self.previewLayer = AVCaptureVideoPreviewLayer()
         super.init(frame: .zero)
-        wantsLayer = true
+        // Set layer before wantsLayer = true so AppKit treats this as a layer-hosting view.
         previewLayer.videoGravity = .resizeAspectFill
+        previewLayer.session = session
+        self.layer = previewLayer
+        self.wantsLayer = true
         applyMirroring()
-        layer?.addSublayer(previewLayer)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyMirroring()
     }
 
     override func layout() {
@@ -137,6 +144,17 @@ private final class CameraPreviewContainerNSView: NSView {
         previewLayer.frame = bounds
         CATransaction.commit()
         applyMirroring()
+    }
+
+    func setSession(_ session: AVCaptureSession?) {
+        if previewLayer.session !== session {
+            previewLayer.session = session
+            applyMirroring()
+        }
+    }
+
+    func detachSession() {
+        previewLayer.session = nil
     }
 
     private func applyMirroring() {
@@ -151,9 +169,9 @@ private final class CameraPreviewContainerNSView: NSView {
 }
 
 public struct CameraPreviewView: NSViewRepresentable {
-    public let session: AVCaptureSession
+    public let session: AVCaptureSession?
 
-    public init(session: AVCaptureSession) {
+    public init(session: AVCaptureSession?) {
         self.session = session
     }
 
@@ -162,9 +180,10 @@ public struct CameraPreviewView: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: NSView, context: Context) {
-        if let container = nsView as? CameraPreviewContainerNSView,
-           container.previewLayer.session !== session {
-            container.previewLayer.session = session
-        }
+        (nsView as? CameraPreviewContainerNSView)?.setSession(session)
+    }
+
+    public static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
+        (nsView as? CameraPreviewContainerNSView)?.detachSession()
     }
 }
