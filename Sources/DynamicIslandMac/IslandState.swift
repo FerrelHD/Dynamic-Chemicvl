@@ -482,6 +482,12 @@ public class IslandState: ObservableObject {
     @Published public var currentKeyboardBrightness: Int = 50
     private var brightnessHUDWorkItem: DispatchWorkItem?
     
+    // Color Picker Copied HUD overlay
+    @Published public var isShowingColorHUD: Bool = false
+    @Published public var pickedColorHex: String = ""
+    @Published public var pickedColorPreview: Color = .white
+    private var colorHUDWorkItem: DispatchWorkItem?
+    
     // Battery & MagSafe HUD overlay
     @Published public var isShowingBatteryHUD: Bool = false
     @Published public var batteryLevel: Int = 100
@@ -517,7 +523,7 @@ public class IslandState: ObservableObject {
     private var timerDoneHUDWorkItem: DispatchWorkItem?
     
     public var isShowingPillHUD: Bool {
-        isShowingVolumeHUD || isShowingBrightnessHUD || isShowingBatteryHUD || isShowingWifiHUD || isShowingBluetoothHUD || isShowingTimerDoneHUD
+        isShowingVolumeHUD || isShowingBrightnessHUD || isShowingColorHUD || isShowingBatteryHUD || isShowingWifiHUD || isShowingBluetoothHUD || isShowingTimerDoneHUD
     }
     
     // Control Center Status
@@ -921,13 +927,7 @@ public class IslandState: ObservableObject {
             self.clipboardHistory.append(initialClip)
         }
         ClipboardService.shared.startMonitoring { [weak self] newText in
-            guard let self = self else { return }
-            if self.clipboardHistory.first != newText {
-                self.clipboardHistory.insert(newText, at: 0)
-                if self.clipboardHistory.count > 20 {
-                    self.clipboardHistory.removeLast()
-                }
-            }
+            self?.recordClipboardItem(newText)
         }
     }
     
@@ -2165,6 +2165,50 @@ public class IslandState: ObservableObject {
     
     public func clearClipboard() {
         clipboardHistory.removeAll()
+    }
+    
+    public func recordClipboardItem(_ text: String) {
+        if clipboardHistory.first != text {
+            clipboardHistory.insert(text, at: 0)
+            if clipboardHistory.count > 20 {
+                clipboardHistory.removeLast()
+            }
+        }
+    }
+    
+    // MARK: - Native Screen Color Picker (NSColorSampler)
+    public func pickScreenColor() {
+        if mode == .expanded {
+            minimize()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            ColorPickerService.shared.pickColor { [weak self] hex, nsColor in
+                guard let self = self else { return }
+                ClipboardService.shared.copyToClipboard(hex)
+                self.recordClipboardItem(hex)
+                self.triggerColorCopiedHUD(hex: hex, color: Color(nsColor))
+                self.triggerHaptic(.alignment)
+            }
+        }
+    }
+    
+    public func triggerColorCopiedHUD(hex: String, color: Color) {
+        pickedColorHex = hex
+        pickedColorPreview = color
+        guard mode != .expanded else { return }
+        colorHUDWorkItem?.cancel()
+        
+        withAnimation(.easeInOut(duration: 0.20)) {
+            isShowingColorHUD = true
+        }
+        
+        let work = DispatchWorkItem { [weak self] in
+            withAnimation(.easeInOut(duration: 0.20)) {
+                self?.isShowingColorHUD = false
+            }
+        }
+        colorHUDWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: work)
     }
     
     // MARK: - Seamless Menu Bar Control

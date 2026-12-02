@@ -429,6 +429,9 @@ public struct DynamicIslandView: View {
                     } else if state.isShowingBrightnessHUD {
                         brightnessHUDContent
                             .transition(.opacity)
+                    } else if state.isShowingColorHUD {
+                        colorHUDContent
+                            .transition(.opacity)
                     } else if state.isShowingBatteryHUD {
                         batteryHUDContent
                             .transition(.opacity)
@@ -497,6 +500,7 @@ public struct DynamicIslandView: View {
         .animation(.easeInOut(duration: 0.18), value: state.isPlaying)
         .animation(.easeInOut(duration: 0.20), value: state.isShowingVolumeHUD)
         .animation(.easeInOut(duration: 0.20), value: state.isShowingBrightnessHUD)
+        .animation(.easeInOut(duration: 0.20), value: state.isShowingColorHUD)
         .animation(.easeInOut(duration: 0.20), value: state.isShowingBatteryHUD)
         .animation(.easeInOut(duration: 0.20), value: state.isShowingWifiHUD)
         .animation(.easeInOut(duration: 0.20), value: state.isShowingBluetoothHUD)
@@ -621,6 +625,43 @@ public struct DynamicIslandView: View {
         }()
         return HStack(spacing: 12) {
             hudLevelBarContent(icon: icon, level: level)
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+    
+    // MARK: - Color Picker Copied HUD
+    private var colorHUDContent: some View {
+        HStack(spacing: 11) {
+            Circle()
+                .fill(state.pickedColorPreview)
+                .frame(width: 24, height: 24)
+                .overlay(
+                    Circle()
+                        .stroke(Color.white.opacity(0.85), lineWidth: 1.0)
+                )
+            
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text("Color Copied")
+                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                
+                Text("Saved to Clipboard")
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.68))
+                    .lineLimit(1)
+            }
+            
+            Spacer(minLength: 6)
+            
+            Text(state.pickedColorHex)
+                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                .foregroundColor(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(Color(white: 0.16))
+                .clipShape(Capsule())
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -2869,6 +2910,21 @@ public struct DynamicIslandView: View {
                 .buttonStyle(.plain)
                 
                 Spacer()
+                
+                Button(action: { state.pickScreenColor() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "eyedropper")
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        Text("Pick Color")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(Color(white: 0.14))
+                    .foregroundColor(.white.opacity(0.90))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(BouncyButtonStyle())
             }
             
             if state.shelfSegment == 0 {
@@ -3058,6 +3114,7 @@ public struct DynamicIslandView: View {
     private func clipboardItemRow(item: String, idx: Int) -> some View {
         let isUrl = item.hasPrefix("http://") || item.hasPrefix("https://")
         let isCode = item.contains("{") || item.contains("}") || item.contains("func ")
+        let hexRGB = ColorFormatting.parseHexColor(item)
         let clipIcon = isUrl ? "link" : (isCode ? "chevron.left.forwardslash.chevron.right" : "doc.text")
         let iconColor = isUrl ? Color(red: 0.20, green: 0.60, blue: 1.0) : (isCode ? Color.orange : Color.white.opacity(0.50))
         let isCopied = state.copiedClipIndex == idx
@@ -3070,9 +3127,19 @@ public struct DynamicIslandView: View {
             state.copyClip(at: idx)
         }) {
             HStack(spacing: 8) {
-                Image(systemName: isCopied ? "checkmark.circle.fill" : clipIcon)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundColor(isCopied ? Color.green : iconColor)
+                if !isCopied, let rgb = hexRGB {
+                    Circle()
+                        .fill(Color(red: rgb.red, green: rgb.green, blue: rgb.blue))
+                        .frame(width: 11, height: 11)
+                        .overlay(
+                            Circle()
+                                .stroke(Color.white.opacity(0.55), lineWidth: 0.75)
+                        )
+                } else {
+                    Image(systemName: isCopied ? "checkmark.circle.fill" : clipIcon)
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundColor(isCopied ? Color.green : iconColor)
+                }
                 
                 Text(item.replacingOccurrences(of: "\n", with: " "))
                     .font(.system(size: 11, weight: .medium, design: .rounded))

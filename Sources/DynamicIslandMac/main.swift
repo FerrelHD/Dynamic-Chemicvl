@@ -127,6 +127,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
         
+        let pickColorItem = NSMenuItem(title: "Pick Screen Color...", action: #selector(pickColorAction), keyEquivalent: "")
+        pickColorItem.target = self
+        menu.addItem(pickColorItem)
+        
         menu.addItem(NSMenuItem.separator())
         
         let launchItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLoginAction), keyEquivalent: "")
@@ -182,6 +186,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openSettingsAction() {
         SettingsWindowManager.shared.showSettings()
         IslandState.shared.triggerHaptic(.generic)
+    }
+    
+    @objc private func pickColorAction() {
+        IslandState.shared.pickScreenColor()
     }
     
     @objc private func handleOpenSettingsNotification(_ notif: Notification) {
