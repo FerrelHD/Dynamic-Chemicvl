@@ -10,15 +10,37 @@ public enum CameraMirrorStatus: Equatable {
     case error(String)
 }
 
+public final class CameraMirrorTokenGuard {
+    private let lock = NSLock()
+    private var currentToken: Int = 0
+
+    public init() {}
+
+    @discardableResult
+    public func advance() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        currentToken += 1
+        return currentToken
+    }
+
+    public func isCurrent(_ token: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return currentToken == token
+    }
+}
+
 public class CameraMirrorService: ObservableObject {
     public static let shared = CameraMirrorService()
 
     @Published public private(set) var status: CameraMirrorStatus = .idle
+    @Published public private(set) var activeSession: AVCaptureSession? = nil
+    @Published public private(set) var sessionID: UUID = UUID()
 
-    public let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.notchflow.camera.mirror", qos: .userInitiated)
-    private var isConfigured = false
-    private var isStarting = false
+    private let tokenGuard = CameraMirrorTokenGuard()
+    private var runningSession: AVCaptureSession? = nil
 
     private init() {}
 
@@ -26,90 +48,128 @@ public class CameraMirrorService: ObservableObject {
         AVCaptureDevice.authorizationStatus(for: .video)
     }
 
+    public var isSessionActive: Bool {
+        activeSession != nil || status == .running
+    }
+
     public func startMirror() {
+        let token = tokenGuard.advance()
         let auth = authorizationStatus
         switch auth {
         case .authorized:
-            configureAndStartOnSessionQueue()
+            status = .idle
+            launchFreshSession(token: token)
         case .notDetermined:
-            isStarting = true
+            status = .idle
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    if granted && self.isStarting {
-                        self.configureAndStartOnSessionQueue()
-                    } else if !granted {
-                        self.isStarting = false
+                    guard let self = self, self.tokenGuard.isCurrent(token) else { return }
+                    if granted {
+                        self.launchFreshSession(token: token)
+                    } else {
+                        self.activeSession = nil
                         self.status = .permissionDenied
                     }
                 }
             }
         case .denied, .restricted:
+            activeSession = nil
             status = .permissionDenied
         @unknown default:
+            activeSession = nil
             status = .permissionDenied
         }
     }
 
     public func stopMirror() {
-        isStarting = false
+        _ = tokenGuard.advance()
+        activeSession = nil
+        if status != .permissionDenied {
+            status = .idle
+        }
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
-            if self.session.isRunning {
-                self.session.stopRunning()
-            }
-            DispatchQueue.main.async {
-                if self.status == .running {
-                    self.status = .idle
-                } else if case .error = self.status {
-                    self.status = .idle
-                }
+            if let old = self.runningSession {
+                self.tearDown(old)
+                self.runningSession = nil
             }
         }
     }
 
-    private func configureAndStartOnSessionQueue() {
-        isStarting = true
+    private func launchFreshSession(token: Int) {
         sessionQueue.async { [weak self] in
-            guard let self = self, self.isStarting else { return }
-
-            if !self.isConfigured {
-                guard let device = AVCaptureDevice.default(for: .video) else {
-                    DispatchQueue.main.async {
-                        self.isStarting = false
-                        self.status = .noCamera
-                    }
-                    return
-                }
-
-                do {
-                    let input = try AVCaptureDeviceInput(device: device)
-                    self.session.beginConfiguration()
-                    if self.session.canSetSessionPreset(.vga640x480) {
-                        self.session.sessionPreset = .vga640x480
-                    }
-                    if self.session.canAddInput(input) {
-                        self.session.addInput(input)
-                    }
-                    self.session.commitConfiguration()
-                    self.isConfigured = true
-                } catch {
-                    self.session.commitConfiguration()
-                    DispatchQueue.main.async {
-                        self.isStarting = false
-                        self.status = .error(error.localizedDescription)
-                    }
-                    return
-                }
+            guard let self = self else { return }
+            if let old = self.runningSession {
+                self.tearDown(old)
+                self.runningSession = nil
             }
 
-            if !self.session.isRunning && self.isStarting {
-                self.session.startRunning()
+            guard self.tokenGuard.isCurrent(token) else { return }
+
+            guard let device = AVCaptureDevice.default(for: .video) else {
+                DispatchQueue.main.async {
+                    guard self.tokenGuard.isCurrent(token) else { return }
+                    self.activeSession = nil
+                    self.status = .noCamera
+                }
+                return
             }
 
+            let freshSession = AVCaptureSession()
+            do {
+                let input = try AVCaptureDeviceInput(device: device)
+                freshSession.beginConfiguration()
+                if freshSession.canSetSessionPreset(.vga640x480) {
+                    freshSession.sessionPreset = .vga640x480
+                }
+                if freshSession.canAddInput(input) {
+                    freshSession.addInput(input)
+                }
+                freshSession.commitConfiguration()
+            } catch {
+                freshSession.commitConfiguration()
+                DispatchQueue.main.async {
+                    guard self.tokenGuard.isCurrent(token) else { return }
+                    self.activeSession = nil
+                    self.status = .error(error.localizedDescription)
+                }
+                return
+            }
+
+            guard self.tokenGuard.isCurrent(token) else {
+                self.tearDown(freshSession)
+                return
+            }
+
+            self.runningSession = freshSession
+            freshSession.startRunning()
+
+            guard self.tokenGuard.isCurrent(token) else {
+                self.tearDown(freshSession)
+                self.runningSession = nil
+                return
+            }
+
+            let isRunning = freshSession.isRunning
+            let newID = UUID()
             DispatchQueue.main.async {
-                self.status = self.session.isRunning ? .running : .idle
+                guard self.tokenGuard.isCurrent(token) else { return }
+                self.activeSession = isRunning ? freshSession : nil
+                self.sessionID = newID
+                self.status = isRunning ? .running : .idle
             }
+        }
+    }
+
+    private func tearDown(_ session: AVCaptureSession) {
+        if session.isRunning {
+            session.stopRunning()
+        }
+        for input in session.inputs {
+            session.removeInput(input)
+        }
+        for output in session.outputs {
+            session.removeOutput(output)
         }
     }
 }

@@ -4065,8 +4065,11 @@ private struct CameraMirrorCardView: View {
 
             switch cameraService.status {
             case .running:
-                CameraPreviewView(session: cameraService.session)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                if let session = cameraService.activeSession {
+                    CameraPreviewView(session: session)
+                        .id(cameraService.sessionID)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
             case .permissionDenied:
                 VStack(spacing: 6) {
                     Image(systemName: "video.slash.fill")

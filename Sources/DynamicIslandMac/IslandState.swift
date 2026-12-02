@@ -1323,7 +1323,7 @@ public class IslandState: ObservableObject {
     }
     
     public func stopCameraMirror() {
-        guard isCameraMirrorActive || CameraMirrorService.shared.session.isRunning else { return }
+        guard isCameraMirrorActive || CameraMirrorService.shared.isSessionActive else { return }
         withAnimation(.easeInOut(duration: 0.16)) {
             isCameraMirrorActive = false
         }
