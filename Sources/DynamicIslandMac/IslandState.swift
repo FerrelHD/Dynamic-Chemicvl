@@ -475,6 +475,13 @@ public class IslandState: ObservableObject {
     @Published public var isMuted: Bool = false
     private var volumeHUDWorkItem: DispatchWorkItem?
     
+    // Display Brightness & Keyboard Backlight HUD overlay
+    @Published public var isShowingBrightnessHUD: Bool = false
+    @Published public var brightnessHUDKind: BrightnessKind = .display
+    @Published public var currentDisplayBrightness: Int = 75
+    @Published public var currentKeyboardBrightness: Int = 50
+    private var brightnessHUDWorkItem: DispatchWorkItem?
+    
     // Battery & MagSafe HUD overlay
     @Published public var isShowingBatteryHUD: Bool = false
     @Published public var batteryLevel: Int = 100
@@ -510,7 +517,7 @@ public class IslandState: ObservableObject {
     private var timerDoneHUDWorkItem: DispatchWorkItem?
     
     public var isShowingPillHUD: Bool {
-        isShowingVolumeHUD || isShowingBatteryHUD || isShowingWifiHUD || isShowingBluetoothHUD || isShowingTimerDoneHUD
+        isShowingVolumeHUD || isShowingBrightnessHUD || isShowingBatteryHUD || isShowingWifiHUD || isShowingBluetoothHUD || isShowingTimerDoneHUD
     }
     
     // Control Center Status
@@ -874,6 +881,11 @@ public class IslandState: ObservableObject {
             self?.triggerVolumeHUD(level: newVolume, isMuted: isMuted)
         }
         
+        // Monitoring Display Brightness & Keyboard Backlight HUD otomatis
+        BrightnessService.shared.startMonitoring { [weak self] kind, level in
+            self?.triggerBrightnessHUD(kind: kind, level: level)
+        }
+        
         // Monitoring Bluetooth Device Connections (AirPods & Accessories)
         startBluetoothDeviceMonitoring()
         
@@ -923,6 +935,9 @@ public class IslandState: ObservableObject {
     public func toggleExpand() {
         if isShowingVolumeHUD {
             isShowingVolumeHUD = false
+        }
+        if isShowingBrightnessHUD {
+            isShowingBrightnessHUD = false
         }
         if isShowingTimerDoneHUD {
             dismissTimerDoneHUD(resetRemaining: false)
@@ -1327,6 +1342,34 @@ public class IslandState: ObservableObject {
     
     public func triggerVolumeHUD(_ level: Int) {
         triggerVolumeHUD(level: level, isMuted: self.isMuted)
+    }
+    
+    // MARK: - Display Brightness & Keyboard Backlight HUD Trigger
+    public func triggerBrightnessHUD(kind: BrightnessKind, level: Int) {
+        let clamped = max(0, min(100, level))
+        switch kind {
+        case .display:
+            currentDisplayBrightness = clamped
+        case .keyboard:
+            currentKeyboardBrightness = clamped
+        }
+        brightnessHUDKind = kind
+        
+        guard mode != .expanded else { return }
+        
+        brightnessHUDWorkItem?.cancel()
+        
+        withAnimation(.easeInOut(duration: 0.18)) {
+            isShowingBrightnessHUD = true
+        }
+        
+        let work = DispatchWorkItem { [weak self] in
+            withAnimation(.easeInOut(duration: 0.20)) {
+                self?.isShowingBrightnessHUD = false
+            }
+        }
+        brightnessHUDWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
     }
     
     // MARK: - Battery & MagSafe HUD Trigger (Option 2: 3-Column Pill)

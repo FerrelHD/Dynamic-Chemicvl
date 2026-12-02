@@ -86,6 +86,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             object: nil,
             suspensionBehavior: .deliverImmediately
         )
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleTestBrightnessNotification(_:)),
+            name: NSNotification.Name("com.ferrel.NotchFlow.testBrightness"),
+            object: nil,
+            suspensionBehavior: .deliverImmediately
+        )
         
         print("🏝️ Native Dynamic Island Active (iOS Design & Full English)")
     }
@@ -243,6 +250,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     
     @objc private func handleTestGreetingNotification(_ notif: Notification) {
         IslandState.shared.replayGreeting()
+    }
+    
+    @objc private func handleTestBrightnessNotification(_ notif: Notification) {
+        let kindRaw = notif.userInfo?["kind"] as? String ?? "display"
+        let kind: BrightnessKind = (kindRaw == "keyboard") ? .keyboard : .display
+        let level = notif.userInfo?["level"] as? Int ?? 65
+        IslandState.shared.triggerBrightnessHUD(kind: kind, level: level)
     }
     
     @objc private func quitAppAction() {

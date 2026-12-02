@@ -426,6 +426,9 @@ public struct DynamicIslandView: View {
                     if state.isShowingVolumeHUD {
                         volumeHUDContent
                             .transition(.opacity)
+                    } else if state.isShowingBrightnessHUD {
+                        brightnessHUDContent
+                            .transition(.opacity)
                     } else if state.isShowingBatteryHUD {
                         batteryHUDContent
                             .transition(.opacity)
@@ -493,6 +496,7 @@ public struct DynamicIslandView: View {
         .animation(state.animationStyle.springAnimation, value: state.isLyricsEnabled)
         .animation(.easeInOut(duration: 0.18), value: state.isPlaying)
         .animation(.easeInOut(duration: 0.20), value: state.isShowingVolumeHUD)
+        .animation(.easeInOut(duration: 0.20), value: state.isShowingBrightnessHUD)
         .animation(.easeInOut(duration: 0.20), value: state.isShowingBatteryHUD)
         .animation(.easeInOut(duration: 0.20), value: state.isShowingWifiHUD)
         .animation(.easeInOut(duration: 0.20), value: state.isShowingBluetoothHUD)
@@ -569,30 +573,54 @@ public struct DynamicIslandView: View {
                     .background(Color(red: 1.0, green: 0.35, blue: 0.35).opacity(0.18))
                     .clipShape(Capsule())
             } else {
-                Image(systemName: volumeIcon)
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-                    .frame(width: 18)
-                
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.white.opacity(0.20))
-                            .frame(height: 6)
-                        
-                        Capsule()
-                            .fill(Color.white)
-                            .frame(width: max(0, geo.size.width * CGFloat(state.currentVolume) / 100.0), height: 6)
-                    }
-                    .frame(height: geo.size.height, alignment: .center)
-                }
-                .frame(height: 6)
-                
-                Text("\(state.currentVolume)%")
-                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-                    .frame(width: 38, alignment: .trailing)
+                hudLevelBarContent(icon: volumeIcon, level: state.currentVolume)
             }
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+    
+    private func hudLevelBarContent(icon: String, level: Int) -> some View {
+        Group {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+                .frame(width: 18)
+            
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.20))
+                        .frame(height: 6)
+                    
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: max(0, geo.size.width * CGFloat(max(0, min(100, level))) / 100.0), height: 6)
+                }
+                .frame(height: geo.size.height, alignment: .center)
+            }
+            .frame(height: 6)
+            
+            Text("\(level)%")
+                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+                .frame(width: 38, alignment: .trailing)
+        }
+    }
+    
+    // MARK: - Display Brightness & Keyboard Backlight HUD
+    private var brightnessHUDContent: some View {
+        let isDisplay = state.brightnessHUDKind == .display
+        let level = isDisplay ? state.currentDisplayBrightness : state.currentKeyboardBrightness
+        let icon: String = {
+            if isDisplay {
+                return level > 50 ? "sun.max.fill" : "sun.min.fill"
+            } else {
+                return level > 0 ? "light.max" : "light.min"
+            }
+        }()
+        return HStack(spacing: 12) {
+            hudLevelBarContent(icon: icon, level: level)
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
