@@ -512,6 +512,15 @@ public struct SettingsWindowView: View {
     private var shelfSettingsView: some View {
         VStack(spacing: 16) {
             settingCard {
+                settingRow(title: "Auto-Shelf Downloads", subtitle: "Automatically stage completed ~/Downloads files into the Shelf") {
+                    customToggle(isOn: Binding(
+                        get: { state.autoAddDownloadsToShelf },
+                        set: { state.setAutoAddDownloadsToShelf($0) }
+                    ))
+                }
+                
+                Divider().background(Color.white.opacity(0.08)).padding(.leading, 16)
+                
                 settingRow(title: "Clipboard History Storage", subtitle: "Total captured clipboard clippings") {
                     Text("\(state.clipboardHistory.count) Items")
                         .font(.system(size: 12, weight: .semibold, design: .rounded))

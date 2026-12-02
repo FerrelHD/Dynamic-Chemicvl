@@ -1192,6 +1192,31 @@ public struct DynamicIslandView: View {
                 }
                 .buttonStyle(.plain)
                 
+                if isDownload && state.autoAddDownloadsToShelf && fileURL != nil {
+                    Button(action: {
+                        state.dismissAirDrop()
+                        state.shelfSegment = 0
+                        state.activeTab = .shelf
+                        state.isHoverRevealed = true
+                        if state.mode == .compact {
+                            state.onModeChangedToExpanded?()
+                            withAnimation(state.activeSpringAnimation) {
+                                state.mode = .expanded
+                            }
+                        }
+                        state.triggerHaptic(.alignment)
+                    }) {
+                        Text("Shelf")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(Color(white: 0.16))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                
                 Button(action: {
                     if let url = fileURL {
                         NSWorkspace.shared.open(url)
@@ -1225,26 +1250,44 @@ public struct DynamicIslandView: View {
     // MARK: - 1. Compact View (Centered Clock, Timer, & Responsive Media)
     private var compactContent: some View {
         ZStack {
-            if let airdrop = state.activeAirDropNotification, case .transferring(let progress) = airdrop.phase {
+            if let airdrop = state.activeAirDropNotification, case .transferring(let progress, let bytesText) = airdrop.phase {
                 let isDownload = airdrop.transferType == .download
                 let iconName = isDownload ? "arrow.down.circle.fill" : "wave.3.forward.circle.fill"
-                let title = isDownload ? "Downloading \(Int(progress * 100))%" : "AirDrop \(Int(progress * 100))%"
+                let accent = isDownload ? Color(red: 0.12, green: 0.52, blue: 0.98) : Color(red: 0.0, green: 0.48, blue: 1.0)
+                let title: String = {
+                    if let p = progress {
+                        let pct = Int(max(0, min(100, round(p * 100))))
+                        return isDownload ? "Downloading \(pct)%" : "AirDrop \(pct)%"
+                    } else if let bytes = bytesText {
+                        return isDownload ? "Downloading • \(bytes)" : "AirDrop • \(bytes)"
+                    } else {
+                        return isDownload ? "Downloading..." : "AirDrop..."
+                    }
+                }()
                 HStack(spacing: 8) {
                     Image(systemName: iconName)
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(isDownload ? Color(red: 0.12, green: 0.52, blue: 0.98) : Color(red: 0.0, green: 0.48, blue: 1.0))
+                        .foregroundColor(accent)
                     
                     Text(title)
                         .font(.system(size: 11.5, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
+                        .lineLimit(1)
                     
                     ZStack {
                         Circle()
                             .stroke(Color.white.opacity(0.18), lineWidth: 2.2)
-                        Circle()
-                            .trim(from: 0, to: CGFloat(progress))
-                            .stroke(isDownload ? Color(red: 0.12, green: 0.52, blue: 0.98) : Color(red: 0.0, green: 0.48, blue: 1.0), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
+                        if let p = progress {
+                            Circle()
+                                .trim(from: 0, to: CGFloat(max(0.05, min(1.0, p))))
+                                .stroke(accent, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                        } else {
+                            Circle()
+                                .trim(from: 0, to: 0.65)
+                                .stroke(accent, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                        }
                     }
                     .frame(width: 13, height: 13)
                 }

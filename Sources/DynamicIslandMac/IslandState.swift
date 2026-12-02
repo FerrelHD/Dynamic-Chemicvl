@@ -221,7 +221,7 @@ public struct CallNotification: Identifiable, Equatable {
 }
 
 public enum AirDropPhase: Equatable {
-    case transferring(progress: Double)
+    case transferring(progress: Double?, bytesText: String?)
     case completed(fileName: String, fileURL: URL?)
 }
 
@@ -404,8 +404,8 @@ public class IslandState: ObservableObject {
             switch airdrop.phase {
             case .completed:
                 return (width: 396, height: 98)
-            case .transferring:
-                return (width: 228, height: 32)
+            case .transferring(_, let bytesText):
+                return (width: bytesText != nil ? 248 : 228, height: 32)
             }
         }
         switch mode {
@@ -426,8 +426,8 @@ public class IslandState: ObservableObject {
         if isShowingCapsLockHUD {
             return (width: 240, height: 38)
         }
-        if let airdrop = activeAirDropNotification, case .transferring = airdrop.phase {
-            return (width: 228, height: 32)
+        if let airdrop = activeAirDropNotification, case .transferring(_, let bytesText) = airdrop.phase {
+            return (width: bytesText != nil ? 248 : 228, height: 32)
         }
         if let call = activeCallNotification, case .active = call.state {
             return (width: 180, height: 30)
@@ -626,6 +626,8 @@ public class IslandState: ObservableObject {
     // File Shelf & Clipboard History
     @Published public var shelfSegment: Int = 0 // 0: Files, 1: Clipboard
     @Published public var shelfFiles: [URL] = []
+    @Published public var autoAddDownloadsToShelf: Bool = true
+    private let autoAddDownloadsStorageKey = "notchflow_auto_shelf_downloads"
     @Published public var clipboardHistory: [String] = []
     @Published public var copiedClipIndex: Int? = nil
     private var copyFeedbackWorkItem: DispatchWorkItem?
@@ -753,6 +755,11 @@ public class IslandState: ObservableObject {
             self.isLaunchGreetingEnabled = UserDefaults.standard.bool(forKey: greetingStorageKey)
         } else {
             self.isLaunchGreetingEnabled = true
+        }
+        if UserDefaults.standard.object(forKey: autoAddDownloadsStorageKey) != nil {
+            self.autoAddDownloadsToShelf = UserDefaults.standard.bool(forKey: autoAddDownloadsStorageKey)
+        } else {
+            self.autoAddDownloadsToShelf = true
         }
         checkLaunchAtLoginStatus()
         
@@ -2030,10 +2037,14 @@ public class IslandState: ObservableObject {
     }
     
     // MARK: - AirDrop & Download Notifications Controls
-    public func triggerAirDropTransfer(senderName: String = "Ferrel", progress: Double = 0.65, transferType: FileTransferType = .airdrop) {
+    public func triggerAirDropTransfer(senderName: String = "Ferrel", progress: Double? = 0.65, bytesText: String? = nil, transferType: FileTransferType = .airdrop) {
         airDropDismissWorkItem?.cancel()
         withAnimation(animationStyle.springAnimation) {
-            self.activeAirDropNotification = AirDropNotification(senderName: senderName, phase: .transferring(progress: progress), transferType: transferType)
+            self.activeAirDropNotification = AirDropNotification(
+                senderName: senderName,
+                phase: .transferring(progress: progress, bytesText: bytesText),
+                transferType: transferType
+            )
         }
     }
     
@@ -2060,71 +2071,31 @@ public class IslandState: ObservableObject {
     }
     
     // MARK: - AirDrop & Downloads Real-time Folder Monitor (Zero CPU, Event-Driven GCD DispatchSource)
-    private var downloadsFolderSource: DispatchSourceFileSystemObject?
-    private var lastKnownDownloadsFiles: Set<String> = []
+    public func setAutoAddDownloadsToShelf(_ enabled: Bool) {
+        autoAddDownloadsToShelf = enabled
+        UserDefaults.standard.set(enabled, forKey: autoAddDownloadsStorageKey)
+    }
     
     public func ensureAirDropMonitoring() {
-        guard downloadsFolderSource == nil else { return }
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            self?.startAirDropMonitoring()
-        }
-    }
-    
-    public func startAirDropMonitoring() {
-        guard let downloadsURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return }
-        
-        if let initialFiles = try? FileManager.default.contentsOfDirectory(atPath: downloadsURL.path) {
-            lastKnownDownloadsFiles = Set(initialFiles)
-        }
-        
-        let fd = open(downloadsURL.path, O_EVTONLY)
-        guard fd >= 0 else { return }
-        
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .global(qos: .utility))
-        source.setEventHandler { [weak self] in
-            guard let self = self else { return }
-            guard let currentFiles = try? FileManager.default.contentsOfDirectory(atPath: downloadsURL.path) else { return }
-            let currentSet = Set(currentFiles)
-            let newFiles = currentSet.subtracting(self.lastKnownDownloadsFiles)
-            self.lastKnownDownloadsFiles = currentSet
-            
-            for fileName in newFiles {
-                if fileName.hasPrefix(".") || fileName.hasSuffix(".download") || fileName.hasSuffix(".crdownload") || fileName.hasSuffix(".tmp") {
-                    continue
+        DownloadsWatcherService.shared.startMonitoring(
+            onTransferUpdate: { [weak self] fileName, progress, bytesText in
+                self?.triggerAirDropTransfer(senderName: fileName, progress: progress, bytesText: bytesText, transferType: .download)
+            },
+            onTransferCleared: { [weak self] in
+                guard let self = self,
+                      let current = self.activeAirDropNotification,
+                      case .transferring = current.phase else { return }
+                self.dismissAirDrop()
+            },
+            onFileCompleted: { [weak self] sourceName, fileName, fileURL, isAirDrop in
+                guard let self = self else { return }
+                if self.autoAddDownloadsToShelf && FileManager.default.fileExists(atPath: fileURL.path) {
+                    self.addFiles([fileURL])
                 }
-                let fileURL = downloadsURL.appendingPathComponent(fileName)
-                let (type, sourceName) = self.detectFileOrigin(url: fileURL)
-                DispatchQueue.main.async {
-                    self.triggerAirDropComplete(senderName: sourceName, fileName: fileName, fileURL: fileURL, transferType: type)
-                }
-                break
+                let type: FileTransferType = isAirDrop ? .airdrop : .download
+                self.triggerAirDropComplete(senderName: sourceName, fileName: fileName, fileURL: fileURL, transferType: type)
             }
-        }
-        source.setCancelHandler {
-            close(fd)
-        }
-        source.resume()
-        downloadsFolderSource = source
-    }
-    
-    // Detects whether an incoming file was sent via AirDrop (sharingd) or downloaded by a browser / app
-    private func detectFileOrigin(url: URL) -> (type: FileTransferType, sourceName: String) {
-        var buffer = [CChar](repeating: 0, count: 512)
-        let length = getxattr(url.path, "com.apple.quarantine", &buffer, buffer.count, 0, 0)
-        if length > 0 {
-            let raw = String(cString: buffer)
-            let parts = raw.components(separatedBy: ";")
-            if parts.count >= 3 && !parts[2].isEmpty {
-                let agent = parts[2].trimmingCharacters(in: .whitespacesAndNewlines)
-                let lower = agent.lowercased()
-                if lower.contains("sharingd") || lower.contains("airdrop") {
-                    return (.airdrop, "AirDrop")
-                } else {
-                    return (.download, agent)
-                }
-            }
-        }
-        return (.download, "Download")
+        )
     }
     
     // MARK: - File Shelf Controls (Max 10 items)

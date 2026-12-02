@@ -29,6 +29,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Start listening to macOS chat notifications from Dock badges
         NotificationListenerService.shared.startMonitoring()
         
+        // Start watching ~/Downloads immediately on launch for live progress & auto-shelf staging
+        IslandState.shared.ensureAirDropMonitoring()
+        
         // Distributed Notification Center for external test triggers and automation
         DistributedNotificationCenter.default().addObserver(
             self,
