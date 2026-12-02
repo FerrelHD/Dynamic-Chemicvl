@@ -462,7 +462,7 @@ public class IslandState: ObservableObject {
         }
         switch activeTab {
         case .stats:
-            return (width: 480, height: 230)
+            return (width: 520, height: 242) // Asymmetric vitals + 2x3 Control Center split layout
         case .timer:
             return (width: 480, height: 230)
         case .devices:
