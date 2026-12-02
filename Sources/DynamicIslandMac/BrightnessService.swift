@@ -55,7 +55,6 @@ public class BrightnessService {
     private var isMonitoring = false
     private var lastDisplayPercent: Int?
     private var lastKeyboardPercent: Int?
-    private var pollTimer: Timer?
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
     private var changeHandler: ((_ kind: BrightnessKind, _ percent: Int) -> Void)?
@@ -102,10 +101,11 @@ public class BrightnessService {
                   let kind = BrightnessHelper.classifySystemDefinedKey(subtype: event.subtype.rawValue, data1: event.data1) else {
                 return
             }
-            for delay in [0.05, 0.16] {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                    self?.checkSpecificBrightnessChange(kind: kind)
-                }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                self?.reportBrightness(kind: kind, forceEmit: true)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                self?.reportBrightness(kind: kind, forceEmit: false)
             }
         }
 
@@ -114,17 +114,11 @@ public class BrightnessService {
             handleKeyEvent(event)
             return event
         }
-
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.checkBrightnessChanges()
-        }
     }
 
     public func stopMonitoring() {
         guard isMonitoring else { return }
         isMonitoring = false
-        pollTimer?.invalidate()
-        pollTimer = nil
         if let g = globalKeyMonitor {
             NSEvent.removeMonitor(g)
             globalKeyMonitor = nil
@@ -136,33 +130,22 @@ public class BrightnessService {
         changeHandler = nil
     }
 
-    private func checkBrightnessChanges() {
-        checkSpecificBrightnessChange(kind: .display)
-        checkSpecificBrightnessChange(kind: .keyboard)
-    }
-
-    private func checkSpecificBrightnessChange(kind: BrightnessKind) {
+    private func reportBrightness(kind: BrightnessKind, forceEmit: Bool) {
         guard isMonitoring else { return }
         switch kind {
         case .display:
             guard let current = getDisplayBrightnessPercent() else { return }
-            if let prev = lastDisplayPercent {
-                if current != prev {
-                    lastDisplayPercent = current
-                    changeHandler?(.display, current)
-                }
-            } else {
-                lastDisplayPercent = current
+            let changed = lastDisplayPercent != current
+            lastDisplayPercent = current
+            if forceEmit || changed {
+                changeHandler?(.display, current)
             }
         case .keyboard:
             guard let current = getKeyboardBrightnessPercent() else { return }
-            if let prev = lastKeyboardPercent {
-                if current != prev {
-                    lastKeyboardPercent = current
-                    changeHandler?(.keyboard, current)
-                }
-            } else {
-                lastKeyboardPercent = current
+            let changed = lastKeyboardPercent != current
+            lastKeyboardPercent = current
+            if forceEmit || changed {
+                changeHandler?(.keyboard, current)
             }
         }
     }
