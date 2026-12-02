@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import AVFoundation
+import EventKit
 
 // MARK: - Settings Tab Identifier
 public enum SettingsTab: String, CaseIterable, Identifiable {
@@ -405,6 +406,66 @@ public struct SettingsWindowView: View {
     private var calendarSettingsView: some View {
         VStack(spacing: 16) {
             settingCard {
+                settingRow(title: "Apple Calendar Sync (EventKit)", subtitle: "Read events and meeting links from macOS Calendar") {
+                    if state.isCalendarAuthorized {
+                        HStack(spacing: 6) {
+                            Text("Connected • \(state.syncedCalendarEvents.count) events")
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .foregroundColor(.green)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(Color.green.opacity(0.15))
+                                .clipShape(Capsule())
+                            Button("Refresh") {
+                                state.refreshSyncedCalendarEvents()
+                                state.triggerHaptic(.generic)
+                            }
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color(white: 0.16))
+                            .clipShape(Capsule())
+                            .buttonStyle(.plain)
+                        }
+                    } else if CalendarSyncService.shared.authorizationStatus == .notDetermined {
+                        Button("Connect") {
+                            state.requestCalendarSyncAccess()
+                        }
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color(red: 0.0, green: 0.48, blue: 1.0))
+                        .clipShape(Capsule())
+                        .buttonStyle(.plain)
+                    } else {
+                        Button("Open Settings") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color(white: 0.16))
+                        .clipShape(Capsule())
+                        .buttonStyle(.plain)
+                    }
+                }
+                
+                Divider().background(Color.white.opacity(0.08)).padding(.leading, 16)
+                
+                settingRow(title: "Next Meeting Pill in Notch", subtitle: "Show countdown and one-click Join button up to 15m before meetings") {
+                    customToggle(isOn: Binding(
+                        get: { state.isNextMeetingPillEnabled },
+                        set: { state.setNextMeetingPillEnabled($0) }
+                    ))
+                }
+                
+                Divider().background(Color.white.opacity(0.08)).padding(.leading, 16)
+                
                 settingRow(title: "Quick Focus & Events", subtitle: "Local schedule milestone cache") {
                     Text("\(state.quickCalendarEvents.count) Events")
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -916,6 +977,46 @@ public struct SettingsWindowView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background((camAuth == .authorized ? Color.green : (camAuth == .notDetermined ? Color.white.opacity(0.12) : Color.orange)).opacity(camAuth == .notDetermined ? 1.0 : 0.15))
+                            .clipShape(Capsule())
+                    }
+                }
+                
+                Divider().background(Color.white.opacity(0.08)).padding(.leading, 16)
+                
+                settingRow(title: "Apple Calendar (EventKit)", subtitle: "Reads upcoming events and meeting join links for the Calendar tab & Next Meeting pill") {
+                    let calAuth = CalendarSyncService.shared.authorizationStatus
+                    HStack(spacing: 6) {
+                        if calAuth == .notDetermined {
+                            Button("Connect") {
+                                state.requestCalendarSyncAccess()
+                            }
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Color(red: 0.0, green: 0.48, blue: 1.0))
+                            .clipShape(Capsule())
+                            .buttonStyle(.plain)
+                        } else if calAuth != .authorized {
+                            Button("Open Settings") {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Color(red: 0.0, green: 0.48, blue: 1.0))
+                            .clipShape(Capsule())
+                            .buttonStyle(.plain)
+                        }
+                        Text(calAuth == .authorized ? "Authorized" : (calAuth == .notDetermined ? "Not Connected" : "Denied"))
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundColor(calAuth == .authorized ? .green : (calAuth == .notDetermined ? .white.opacity(0.75) : .orange))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background((calAuth == .authorized ? Color.green : (calAuth == .notDetermined ? Color.white.opacity(0.12) : Color.orange)).opacity(calAuth == .notDetermined ? 1.0 : 0.15))
                             .clipShape(Capsule())
                     }
                 }

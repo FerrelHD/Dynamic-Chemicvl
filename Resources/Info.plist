@@ -34,6 +34,8 @@
     <string>NotchFlow uses AppleScript to retrieve Now Playing track information and artwork from supported media browsers.</string>
     <key>NSCameraUsageDescription</key>
     <string>NotchFlow uses your camera for the Quick Camera Mirror preview so you can check lighting and framing before meetings.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>NotchFlow reads your Apple Calendar events to show your schedule, upcoming meeting countdowns, and one-click meeting join links in the notch.</string>
 </dict>
 </plist>
 

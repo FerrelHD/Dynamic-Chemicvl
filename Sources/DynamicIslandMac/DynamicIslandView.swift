@@ -1345,6 +1345,48 @@ public struct DynamicIslandView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 .padding(.horizontal, 14)
+            } else if state.isNextMeetingPillEnabled, let meeting = state.upcomingMeeting {
+                let calColor = Color(
+                    red: meeting.event.colorRGB.red,
+                    green: meeting.event.colorRGB.green,
+                    blue: meeting.event.colorRGB.blue
+                )
+                HStack(spacing: 7) {
+                    if meeting.event.meetingURL != nil {
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(meeting.isLive ? Color(red: 0.18, green: 0.85, blue: 0.38) : Color(red: 0.25, green: 0.65, blue: 1.0))
+                    } else {
+                        Circle()
+                            .fill(calColor)
+                            .frame(width: 7, height: 7)
+                    }
+                    
+                    Text(meeting.event.title)
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    
+                    Text(meeting.badgeText)
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundColor(meeting.isLive ? Color(red: 0.18, green: 0.85, blue: 0.38) : Color.orange)
+                        .fixedSize()
+                    
+                    if let url = meeting.event.meetingURL {
+                        Button(action: { state.joinMeeting(url) }) {
+                            Text("Join")
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Color(red: 0.0, green: 0.48, blue: 1.0))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .padding(.horizontal, 12)
             } else {
                 // Living Notch Idle State: Animated Mascot / Battery Ring + Digital Clock
                 let hasLeadingIcon = (state.idleLeadingIcon == .mascot && state.isMascotEnabled) || state.idleLeadingIcon == .battery
@@ -2638,6 +2680,8 @@ public struct DynamicIslandView: View {
     private var calendarTabView: some View {
         let days = IslandState.calendarDays(for: state.calendarDisplayedMonth)
         let selectedEvents = state.eventsForSelectedDate
+        let syncedEvents = state.syncedEventsForSelectedDate
+        let totalCount = selectedEvents.count + syncedEvents.count
         let hasNewTitle = !state.newCalendarEventTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         return HStack(spacing: 8) {
@@ -2743,8 +2787,8 @@ public struct DynamicIslandView: View {
 
                     Spacer(minLength: 4)
 
-                    if !selectedEvents.isEmpty {
-                        Text("\(selectedEvents.count)")
+                    if totalCount > 0 {
+                        Text("\(totalCount)")
                             .font(.system(size: 8.5, weight: .bold, design: .rounded))
                             .foregroundColor(.white.opacity(0.75))
                             .padding(.horizontal, 5)
@@ -2807,10 +2851,57 @@ public struct DynamicIslandView: View {
                         )
                 )
 
+                if !state.isCalendarAuthorized {
+                    let calStatus = CalendarSyncService.shared.authorizationStatus
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar.badge.clock")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(Color(red: 0.25, green: 0.65, blue: 1.0))
+                        Text(calStatus == .notDetermined ? "Apple Calendar" : "Calendar Access Off")
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white.opacity(0.80))
+                            .lineLimit(1)
+                        Spacer()
+                        if calStatus == .notDetermined {
+                            Button(action: { state.requestCalendarSyncAccess() }) {
+                                Text("Connect")
+                                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color(red: 0.0, green: 0.48, blue: 1.0))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Button(action: {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }) {
+                                Text("Settings")
+                                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color(white: 0.16))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(white: 0.11))
+                    )
+                }
+
                 // Scrollable Event List for Selected Date
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 4) {
-                        if selectedEvents.isEmpty {
+                        if syncedEvents.isEmpty && selectedEvents.isEmpty {
                             VStack(spacing: 3) {
                                 Image(systemName: "calendar")
                                     .font(.system(size: 13, weight: .medium))
@@ -2826,6 +2917,11 @@ public struct DynamicIslandView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.top, 14)
                         } else {
+                            ForEach(syncedEvents) { ev in
+                                SyncedCalendarEventRowView(event: ev) { url in
+                                    state.joinMeeting(url)
+                                }
+                            }
                             ForEach(selectedEvents) { ev in
                                 CalendarEventRowView(
                                     event: ev,
@@ -4068,5 +4164,72 @@ private struct CameraMirrorCardView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Color.white.opacity(0.12), lineWidth: 0.75)
         )
+    }
+}
+
+private struct SyncedCalendarEventRowView: View {
+    let event: SyncedCalendarEvent
+    let onJoin: (URL) -> Void
+
+    @State private var isRowHovered = false
+
+    private var accentColor: Color {
+        Color(red: event.colorRGB.red, green: event.colorRGB.green, blue: event.colorRGB.blue)
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 6) {
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .fill(accentColor)
+                .frame(width: 3, height: 22)
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(event.title)
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+
+                HStack(spacing: 4) {
+                    Text(event.timeString)
+                        .font(.system(size: 8, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundColor(.white.opacity(0.65))
+                    Text("• \(event.calendarTitle)")
+                        .font(.system(size: 8, weight: .medium, design: .rounded))
+                        .foregroundColor(.white.opacity(0.45))
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if let url = event.meetingURL {
+                Button(action: { onJoin(url) }) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 8, weight: .bold))
+                        Text("Join")
+                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(Color(red: 0.0, green: 0.48, blue: 1.0))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.white.opacity(isRowHovered ? 0.11 : 0.07))
+        )
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.12)) {
+                isRowHovered = hovering
+            }
+        }
     }
 }
