@@ -17,6 +17,11 @@ public class AudioService {
         mScope: kAudioObjectPropertyScopeGlobal,
         mElement: kAudioObjectPropertyElementMain
     )
+    private var defaultInputDeviceAddr = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultInputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
     private var volMainAddr = AudioObjectPropertyAddress(
         mSelector: kAudioDevicePropertyVolumeScalar,
         mScope: kAudioObjectPropertyScopeOutput,
@@ -30,6 +35,26 @@ public class AudioService {
     private var muteAddr = AudioObjectPropertyAddress(
         mSelector: kAudioDevicePropertyMute,
         mScope: kAudioObjectPropertyScopeOutput,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    private var inputVolMainAddr = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyVolumeScalar,
+        mScope: kAudioObjectPropertyScopeInput,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    private var inputVolCh1Addr = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyVolumeScalar,
+        mScope: kAudioObjectPropertyScopeInput,
+        mElement: 1
+    )
+    private var inputMuteAddr = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyMute,
+        mScope: kAudioObjectPropertyScopeInput,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    private var inputRunningAddr = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+        mScope: kAudioObjectPropertyScopeGlobal,
         mElement: kAudioObjectPropertyElementMain
     )
     
@@ -215,10 +240,119 @@ public class AudioService {
         self.lastMuted = newMute
     }
     
-    // MARK: - Microphone Mute Control (On-Demand only)
+    // MARK: - Microphone Mute Control & Live Input Monitoring (Native CoreAudio + AppleScript Fallback)
     private var lastInputVolume: Int = 50
+    private var lastInputScalar: Float32 = 0.75
+    private var isMonitoringMic = false
+    private var currentInputDevice: AudioDeviceID = 0
+    private var micChangeHandler: ((_ isMuted: Bool, _ isInUse: Bool) -> Void)?
+    
+    private func fetchDefaultInputDevice() -> AudioDeviceID {
+        var dev = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var addr = defaultInputDeviceAddr
+        let err = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &dev)
+        return err == noErr ? dev : 0
+    }
+    
+    public func isMicrophoneInUse() -> Bool {
+        let dev = currentInputDevice != 0 ? currentInputDevice : fetchDefaultInputDevice()
+        guard dev != 0 else { return false }
+        var isRunning: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var addr = inputRunningAddr
+        let err = AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &isRunning)
+        return err == noErr && isRunning != 0
+    }
+    
+    public func startMicMonitoring(onChange: @escaping (_ isMuted: Bool, _ isInUse: Bool) -> Void) {
+        guard !isMonitoringMic else { return }
+        isMonitoringMic = true
+        micChangeHandler = onChange
+        
+        AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &defaultInputDeviceAddr,
+            DispatchQueue.main
+        ) { [weak self] _, _ in
+            self?.handleInputDeviceChange()
+        }
+        
+        currentInputDevice = fetchDefaultInputDevice()
+        attachInputDeviceListeners(for: currentInputDevice)
+        onChange(isMicMuted(), isMicrophoneInUse())
+    }
+    
+    private func handleInputDeviceChange() {
+        detachInputDeviceListeners(for: currentInputDevice)
+        currentInputDevice = fetchDefaultInputDevice()
+        attachInputDeviceListeners(for: currentInputDevice)
+        micChangeHandler?(isMicMuted(), isMicrophoneInUse())
+    }
+    
+    private func attachInputDeviceListeners(for dev: AudioDeviceID) {
+        guard dev != 0 else { return }
+        let queue = DispatchQueue.main
+        AudioObjectAddPropertyListenerBlock(dev, &inputMuteAddr, queue) { [weak self] _, _ in
+            guard let self = self else { return }
+            self.micChangeHandler?(self.isMicMuted(), self.isMicrophoneInUse())
+        }
+        AudioObjectAddPropertyListenerBlock(dev, &inputVolMainAddr, queue) { [weak self] _, _ in
+            guard let self = self else { return }
+            self.micChangeHandler?(self.isMicMuted(), self.isMicrophoneInUse())
+        }
+        AudioObjectAddPropertyListenerBlock(dev, &inputVolCh1Addr, queue) { [weak self] _, _ in
+            guard let self = self else { return }
+            self.micChangeHandler?(self.isMicMuted(), self.isMicrophoneInUse())
+        }
+        AudioObjectAddPropertyListenerBlock(dev, &inputRunningAddr, queue) { [weak self] _, _ in
+            guard let self = self else { return }
+            self.micChangeHandler?(self.isMicMuted(), self.isMicrophoneInUse())
+        }
+    }
+    
+    private func detachInputDeviceListeners(for dev: AudioDeviceID) {
+        guard dev != 0 else { return }
+        let queue = DispatchQueue.main
+        AudioObjectRemovePropertyListenerBlock(dev, &inputMuteAddr, queue) { _, _ in }
+        AudioObjectRemovePropertyListenerBlock(dev, &inputVolMainAddr, queue) { _, _ in }
+        AudioObjectRemovePropertyListenerBlock(dev, &inputVolCh1Addr, queue) { _, _ in }
+        AudioObjectRemovePropertyListenerBlock(dev, &inputRunningAddr, queue) { _, _ in }
+    }
+    
+    private func getInputVolumeScalar(for dev: AudioDeviceID) -> (scalar: Float32, addr: AudioObjectPropertyAddress)? {
+        var vol: Float32 = 0.0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        var mainAddr = inputVolMainAddr
+        if AudioObjectGetPropertyData(dev, &mainAddr, 0, nil, &size, &vol) == noErr {
+            return (vol, mainAddr)
+        }
+        var ch1Addr = inputVolCh1Addr
+        if AudioObjectGetPropertyData(dev, &ch1Addr, 0, nil, &size, &vol) == noErr {
+            return (vol, ch1Addr)
+        }
+        return nil
+    }
     
     public func isMicMuted() -> Bool {
+        let dev = currentInputDevice != 0 ? currentInputDevice : fetchDefaultInputDevice()
+        if dev != 0 {
+            var muteVal: UInt32 = 0
+            var muteSize = UInt32(MemoryLayout<UInt32>.size)
+            var mAddr = inputMuteAddr
+            let mErr = AudioObjectGetPropertyData(dev, &mAddr, 0, nil, &muteSize, &muteVal)
+            if mErr == noErr {
+                if muteVal != 0 { return true }
+                if let info = getInputVolumeScalar(for: dev) {
+                    return info.scalar <= 0.001
+                }
+                return false
+            }
+            if let info = getInputVolumeScalar(for: dev) {
+                return info.scalar <= 0.001
+            }
+        }
+        
         var error: NSDictionary?
         let script = "input volume of (get volume settings)"
         if let appleScript = NSAppleScript(source: script) {
@@ -232,6 +366,38 @@ public class AudioService {
     
     public func toggleMicrophoneMute() -> Bool {
         let currentlyMuted = isMicMuted()
+        let targetMuted = !currentlyMuted
+        let dev = currentInputDevice != 0 ? currentInputDevice : fetchDefaultInputDevice()
+        
+        if dev != 0 {
+            var mAddr = inputMuteAddr
+            var isMuteSettable: DarwinBoolean = false
+            if AudioObjectHasProperty(dev, &mAddr) &&
+               AudioObjectIsPropertySettable(dev, &mAddr, &isMuteSettable) == noErr &&
+               isMuteSettable.boolValue {
+                var muteVal: UInt32 = targetMuted ? 1 : 0
+                let size = UInt32(MemoryLayout<UInt32>.size)
+                if AudioObjectSetPropertyData(dev, &mAddr, 0, nil, size, &muteVal) == noErr {
+                    return targetMuted
+                }
+            }
+            
+            if let info = getInputVolumeScalar(for: dev) {
+                var vAddr = info.addr
+                var isVolSettable: DarwinBoolean = false
+                if AudioObjectIsPropertySettable(dev, &vAddr, &isVolSettable) == noErr && isVolSettable.boolValue {
+                    if !currentlyMuted && info.scalar > 0.01 {
+                        lastInputScalar = info.scalar
+                    }
+                    var newScalar: Float32 = targetMuted ? 0.0 : (lastInputScalar > 0.01 ? lastInputScalar : 0.75)
+                    let size = UInt32(MemoryLayout<Float32>.size)
+                    if AudioObjectSetPropertyData(dev, &vAddr, 0, nil, size, &newScalar) == noErr {
+                        return targetMuted
+                    }
+                }
+            }
+        }
+        
         let newVolume = currentlyMuted ? (lastInputVolume > 0 ? lastInputVolume : 75) : 0
         if !currentlyMuted {
             var error: NSDictionary?
@@ -248,6 +414,6 @@ public class AudioService {
             var error: NSDictionary?
             appleScript.executeAndReturnError(&error)
         }
-        return !currentlyMuted
+        return targetMuted
     }
 }

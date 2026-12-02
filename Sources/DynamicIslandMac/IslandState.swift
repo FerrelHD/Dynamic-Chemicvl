@@ -316,12 +316,17 @@ public class IslandState: ObservableObject {
             updateWaveformTimer()
             if mode == .expanded {
                 onModeChangedToExpanded?()
+            } else if isCameraMirrorActive {
+                stopCameraMirror()
             }
         }
     }
     @Published public var activeTab: IslandTab = .stats {
         didSet {
             updateWaveformTimer()
+            if activeTab != .stats && isCameraMirrorActive {
+                stopCameraMirror()
+            }
             if activeTab == .devices {
                 refreshConnectedDevices()
             } else if activeTab == .shelf {
@@ -439,10 +444,11 @@ public class IslandState: ObservableObject {
             return (width: max(185, min(270, 155 + titleLen * 3.4)), height: 30)
         } else {
             let hasLeadingIcon = (idleLeadingIcon == .mascot && isMascotEnabled) || idleLeadingIcon == .battery
+            let micExtra: CGFloat = isMicActiveInUse ? 12 : 0
             if hasLeadingIcon {
-                return (width: idleLeadingIcon == .battery ? 132 : 142, height: 28) // Sleek Apple compact notch with comfortable horizontal breathing room
+                return (width: (idleLeadingIcon == .battery ? 132 : 142) + micExtra, height: 28) // Sleek Apple compact notch with comfortable horizontal breathing room
             } else {
-                return (width: 108, height: 28) // Minimalist stealth digital clock notch
+                return (width: 108 + micExtra, height: 28) // Minimalist stealth digital clock notch
             }
         }
     }
@@ -522,8 +528,12 @@ public class IslandState: ObservableObject {
     @Published public var isShowingTimerDoneHUD: Bool = false
     private var timerDoneHUDWorkItem: DispatchWorkItem?
     
+    // Microphone Mute HUD overlay
+    @Published public var isShowingMicHUD: Bool = false
+    private var micHUDWorkItem: DispatchWorkItem?
+    
     public var isShowingPillHUD: Bool {
-        isShowingVolumeHUD || isShowingBrightnessHUD || isShowingColorHUD || isShowingBatteryHUD || isShowingWifiHUD || isShowingBluetoothHUD || isShowingTimerDoneHUD
+        isShowingVolumeHUD || isShowingBrightnessHUD || isShowingColorHUD || isShowingMicHUD || isShowingBatteryHUD || isShowingWifiHUD || isShowingBluetoothHUD || isShowingTimerDoneHUD
     }
     
     // Control Center Status
@@ -531,6 +541,8 @@ public class IslandState: ObservableObject {
     @Published public var wifiSSID: String = "Wi-Fi"
     @Published public var isBluetoothOn: Bool = true
     @Published public var isMicMuted: Bool = false
+    @Published public var isMicActiveInUse: Bool = false
+    @Published public var isCameraMirrorActive: Bool = false
     @Published public var isDarkMode: Bool = false
     @Published public var isDNDOn: Bool = false
     @Published public var isCaffeinated: Bool = false
@@ -894,6 +906,12 @@ public class IslandState: ObservableObject {
             self?.triggerVolumeHUD(level: newVolume, isMuted: isMuted)
         }
         
+        // Monitoring Live Microphone State (Muted & Active Input)
+        AudioService.shared.startMicMonitoring { [weak self] isMuted, isInUse in
+            self?.isMicMuted = isMuted
+            self?.isMicActiveInUse = isInUse
+        }
+        
         // Monitoring Display Brightness & Keyboard Backlight HUD otomatis
         BrightnessService.shared.startMonitoring { [weak self] kind, level in
             self?.triggerBrightnessHUD(kind: kind, level: level)
@@ -946,6 +964,12 @@ public class IslandState: ObservableObject {
         if isShowingBrightnessHUD {
             isShowingBrightnessHUD = false
         }
+        if isShowingColorHUD {
+            isShowingColorHUD = false
+        }
+        if isShowingMicHUD {
+            isShowingMicHUD = false
+        }
         if isShowingTimerDoneHUD {
             dismissTimerDoneHUD(resetRemaining: false)
         }
@@ -975,6 +999,7 @@ public class IslandState: ObservableObject {
                 mode = .compact
                 isShowingSettings = false
                 stopSystemStatsTimer()
+                stopCameraMirror()
             }
         }
         triggerHaptic(.generic)
@@ -982,6 +1007,7 @@ public class IslandState: ObservableObject {
     
     public func minimize() {
         stopSystemStatsTimer()
+        stopCameraMirror()
         withAnimation(activeSpringAnimation) {
             self.mode = .compact
             self.isShowingSettings = false
@@ -1213,6 +1239,8 @@ public class IslandState: ObservableObject {
             self?.wifiSSID = ssid
         }
         
+        self.isMicMuted = AudioService.shared.isMicMuted()
+        self.isMicActiveInUse = AudioService.shared.isMicrophoneInUse()
         let stats = SystemStatsService.shared.getStats()
         self.cpuUsage = stats.cpuPercent
         self.ramUsageGB = stats.ramUsedGB
@@ -1244,7 +1272,49 @@ public class IslandState: ObservableObject {
     }
     
     public func toggleMicMute() {
-        self.isMicMuted = AudioService.shared.toggleMicrophoneMute()
+        let muted = AudioService.shared.toggleMicrophoneMute()
+        self.isMicMuted = muted
+        triggerHaptic(.alignment)
+        if mode == .compact {
+            triggerMicHUD(isMuted: muted)
+        }
+    }
+    
+    public func triggerMicHUD(isMuted: Bool) {
+        guard mode != .expanded else { return }
+        micHUDWorkItem?.cancel()
+        
+        withAnimation(.easeInOut(duration: 0.20)) {
+            isShowingMicHUD = true
+        }
+        
+        let work = DispatchWorkItem { [weak self] in
+            withAnimation(.easeInOut(duration: 0.20)) {
+                self?.isShowingMicHUD = false
+            }
+        }
+        micHUDWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
+    }
+    
+    public func toggleCameraMirror() {
+        if isCameraMirrorActive {
+            stopCameraMirror()
+        } else {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                isCameraMirrorActive = true
+            }
+            CameraMirrorService.shared.startMirror()
+            triggerHaptic(.alignment)
+        }
+    }
+    
+    public func stopCameraMirror() {
+        guard isCameraMirrorActive || CameraMirrorService.shared.session.isRunning else { return }
+        withAnimation(.easeInOut(duration: 0.16)) {
+            isCameraMirrorActive = false
+        }
+        CameraMirrorService.shared.stopMirror()
     }
     
     public func toggleDND() {

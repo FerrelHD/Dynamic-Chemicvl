@@ -32,6 +32,8 @@
     <string>NotchFlow integrates with Apple Reminders to let you quickly view and manage your tasks directly from the notch.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>NotchFlow uses AppleScript to retrieve Now Playing track information and artwork from supported media browsers.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>NotchFlow uses your camera for the Quick Camera Mirror preview so you can check lighting and framing before meetings.</string>
 </dict>
 </plist>
 

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import AVFoundation
 
 // MARK: - Settings Tab Identifier
 public enum SettingsTab: String, CaseIterable, Identifiable {
@@ -888,6 +889,35 @@ public struct SettingsWindowView: View {
                         .padding(.vertical, 3)
                         .background((hasAccess ? Color.green : Color.orange).opacity(0.15))
                         .clipShape(Capsule())
+                }
+                
+                Divider().background(Color.white.opacity(0.08)).padding(.leading, 16)
+                
+                settingRow(title: "Camera (Quick Mirror)", subtitle: "Used only while the Quick Camera Mirror preview is open") {
+                    let camAuth = CameraMirrorService.shared.authorizationStatus
+                    HStack(spacing: 6) {
+                        if camAuth == .denied || camAuth == .restricted {
+                            Button("Open Settings") {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Color(red: 0.0, green: 0.48, blue: 1.0))
+                            .clipShape(Capsule())
+                            .buttonStyle(.plain)
+                        }
+                        Text(camAuth == .authorized ? "Authorized" : (camAuth == .notDetermined ? "Not Requested" : "Denied"))
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundColor(camAuth == .authorized ? .green : (camAuth == .notDetermined ? .white.opacity(0.75) : .orange))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background((camAuth == .authorized ? Color.green : (camAuth == .notDetermined ? Color.white.opacity(0.12) : Color.orange)).opacity(camAuth == .notDetermined ? 1.0 : 0.15))
+                            .clipShape(Capsule())
+                    }
                 }
                 
                 Divider().background(Color.white.opacity(0.08)).padding(.leading, 16)
