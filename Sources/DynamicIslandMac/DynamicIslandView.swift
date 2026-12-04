@@ -484,15 +484,18 @@ public struct DynamicIslandView: View {
             .contentShape(NotchShape(earRadius: earRadius, bottomRadius: bottomRadius))
             .scaleEffect(y: state.isIslandVisible ? 1.0 : 0.45, anchor: .top)
             .opacity(state.isIslandVisible ? 1.0 : 0.0)
-            .onTapGesture {
-                if !state.isIslandVisible {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
-                        state.isHoverRevealed = true
+            .gesture(
+                TapGesture().onEnded {
+                    if !state.isIslandVisible {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
+                            state.isHoverRevealed = true
+                        }
+                    } else if state.mode == .compact {
+                        state.toggleExpand()
                     }
-                } else if state.mode == .compact {
-                    state.toggleExpand()
-                }
-            }
+                },
+                including: (state.mode == .compact || !state.isIslandVisible) ? .all : .subviews
+            )
             
             Spacer(minLength: 0)
         }
