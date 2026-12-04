@@ -251,7 +251,9 @@ public class DynamicIslandPanel: NSPanel {
         let targetY = screenRect.maxY - targetH
         let targetFrame = NSRect(x: targetX, y: targetY, width: targetW, height: targetH)
         
-        self.ignoresMouseEvents = false
+        if self.ignoresMouseEvents {
+            self.ignoresMouseEvents = false
+        }
         
         if self.frame != targetFrame {
             CATransaction.begin()
@@ -260,9 +262,11 @@ public class DynamicIslandPanel: NSPanel {
             CATransaction.commit()
         }
         
-        // Activate window so all buttons & lists register on immediate single-click
-        NSApp.activate(ignoringOtherApps: true)
-        self.makeKeyAndOrderFront(nil)
+        // Activate once when expanding so buttons/lists register on immediate single-click without interrupting active clicks
+        if !NSApp.isActive || !self.isKeyWindow || !self.isVisible {
+            NSApp.activate(ignoringOtherApps: true)
+            self.makeKeyAndOrderFront(nil)
+        }
     }
     
     public func updateWindowFrameForCurrentState() {
@@ -274,11 +278,10 @@ public class DynamicIslandPanel: NSPanel {
             return
         }
         
-        self.orderFrontRegardless()
-        
         if state.mode == .expanded {
             expandWindowImmediately()
         } else {
+            self.orderFrontRegardless()
             let isTallNotification = state.isTallNotificationActive
             
             if isTallNotification {
