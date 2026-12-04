@@ -2207,6 +2207,7 @@ public class IslandState: ObservableObject {
         guard clipboardHistory.indices.contains(index) else { return }
         let text = clipboardHistory[index]
         ClipboardService.shared.copyToClipboard(text)
+        triggerHaptic(.alignment)
         
         copyFeedbackWorkItem?.cancel()
         copiedClipIndex = index

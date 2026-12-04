@@ -258,6 +258,7 @@ public struct DynamicIslandView: View {
     @State private var localScrubProgress: Double = 0.0
     @State private var airPodsSpinAngle: Double = 0.0
     @State private var hoveredTrashId: UUID? = nil
+    @State private var hoveredClipIndex: Int? = nil
     @State private var lastUserLyricScroll: Date = Date.distantPast
     @State private var lyricScrollMonitor: Any? = nil
     @State private var isHoveringLyrics: Bool = false
@@ -3320,6 +3321,7 @@ public struct DynamicIslandView: View {
         let clipIcon = isUrl ? "link" : (isCode ? "chevron.left.forwardslash.chevron.right" : "doc.text")
         let iconColor = isUrl ? Color(red: 0.20, green: 0.60, blue: 1.0) : (isCode ? Color.orange : Color.white.opacity(0.50))
         let isCopied = state.copiedClipIndex == idx
+        let isHovered = hoveredClipIndex == idx
         
         let suctionY = max(12.0, 129.0 - (CGFloat(idx) * 30.5 + 26.0))
         let reverseIdx = max(0, min(5, (state.clipboardHistory.count - 1) - idx))
@@ -3347,19 +3349,37 @@ public struct DynamicIslandView: View {
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundColor(.white)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 
-                Spacer()
+                Spacer(minLength: 6)
                 
                 Text(isCopied ? "Copied!" : "Copy")
                     .font(.system(size: 9, weight: isCopied ? .bold : .semibold, design: .rounded))
-                    .foregroundColor(isCopied ? Color.green : .white.opacity(0.40))
+                    .foregroundColor(isCopied ? Color.green : (isHovered ? .white : .white.opacity(0.65)))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule()
+                            .fill(isCopied ? Color.green.opacity(0.22) : Color.white.opacity(isHovered ? 0.18 : 0.10))
+                    )
+                    .fixedSize()
+                    .layoutPriority(1)
             }
             .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(Color.white.opacity(isCopied ? 0.18 : 0.08))
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .background(Color.white.opacity(isCopied ? 0.20 : (isHovered ? 0.14 : 0.08)))
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredClipIndex = idx
+            } else if hoveredClipIndex == idx {
+                hoveredClipIndex = nil
+            }
+        }
         .modifier(GenieCurvedModifier(
             progress: isGenieClearingClipboard ? 1.0 : 0.0,
             targetX: 35.0,
@@ -3409,6 +3429,7 @@ public struct DynamicIslandView: View {
     
     private func triggerGenieClearClipboard() {
         guard !isGenieClearingClipboard, !state.clipboardHistory.isEmpty else { return }
+        hoveredClipIndex = nil
         
         // Phase 1: Lid pops open
         withAnimation(.spring(response: 0.22, dampingFraction: 0.62)) {
