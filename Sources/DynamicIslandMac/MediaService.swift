@@ -269,12 +269,9 @@ public class MediaService {
                 var elapsed = dict["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? Double ?? 0.0
                 
                 // Realtime playback position interpolation using system timestamp
-                if isPlaying, let timestamp = dict["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date {
-                    let delta = Date().timeIntervalSince(timestamp)
-                    if delta > 0 && delta < duration {
-                        elapsed = min(duration, elapsed + (delta * rate))
-                    }
-                }
+                let timestamp = dict["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date
+                elapsed = PlaybackSync.extrapolate(elapsed: elapsed, timestampAge: timestamp.map { Date().timeIntervalSince($0) },
+                                                   rate: rate, duration: duration)
                 
                 let artworkData = dict["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data
                 let (resolvedArtist, resolvedTitle) = MediaService.splitArtistAndTitle(rawTitle: rawTitle, rawArtist: rawArtist)
