@@ -569,7 +569,8 @@ public class IslandState: ObservableObject {
             mascotModel.setHappy(isPlaying)
         }
     }
-    @Published public var playbackProgress: Double = 0.0
+    // Not @Published: the scrubber draws per frame from livePlaybackFraction; publishing these every 0.2s re-rendered the whole island.
+    public var playbackProgress: Double = 0.0
     @Published public var currentTime: String = "0:00"
     @Published public var totalDuration: String = "0:00"
     @Published public var remainingTime: String = "-0:00"
@@ -579,7 +580,7 @@ public class IslandState: ObservableObject {
         }
     }
     @Published public var artworkDominantColor: Color? = nil
-    @Published public var currentPositionSeconds: Double = 0.0
+    public var currentPositionSeconds: Double = 0.0
     @Published public var totalDurationSeconds: Double = 0.0
     private var lastArtworkData: Data?
     private var artworkRetryWork: DispatchWorkItem?
@@ -612,6 +613,15 @@ public class IslandState: ObservableObject {
     private var playbackAnchorPosition: Double = 0.0
     private var playbackAnchorTime: Date = Date()
     private var lastSeekTimestamp: Date = .distantPast
+    private var isSeekPending = false
+
+    /// Smooth per-frame playback fraction for the scrubber (the 0.2s ticker only drives the labels).
+    public func livePlaybackFraction(at date: Date) -> Double {
+        guard totalDurationSeconds.isFinite, totalDurationSeconds > 0 else { return 0 }
+        let pos = PlaybackSync.position(anchor: playbackAnchorPosition, anchorTime: playbackAnchorTime,
+                                        now: date, isPlaying: isPlaying, duration: totalDurationSeconds)
+        return max(0, min(1, pos / totalDurationSeconds))
+    }
     
     // Focus / Pomodoro Timer
     @Published public var timerRemainingSeconds: Int = 25 * 60
@@ -871,35 +881,37 @@ public class IslandState: ObservableObject {
                 self.scheduleArtworkLookup(token: token, title: info.title, artist: info.artist, album: info.album, delay: 0.15)
             }
             
-            // Sync anchor if track changed, stopped, or drifted more than 0.6s
-            // Ignore stale in-flight OS position updates for 0.8s immediately following a manual seek
-            let timeSinceSeek = Date().timeIntervalSince(self.lastSeekTimestamp)
-            if timeSinceSeek >= 0.8 {
-                let currentEstimated = self.playbackAnchorPosition + (self.isPlaying ? Date().timeIntervalSince(self.playbackAnchorTime) : 0)
-                if trackChanged || !self.isPlaying || abs(currentEstimated - info.position) > 0.6 {
-                    self.playbackAnchorPosition = info.position
-                    self.playbackAnchorTime = Date()
-                    self.currentPositionSeconds = info.position
-                }
+            // Sync anchor if track changed, stopped, or drifted; after a manual seek, hold our position
+            // until the player reports something near it (stale in-flight reports caused snap-back glitches)
+            let currentEstimated = self.playbackAnchorPosition + (self.isPlaying ? Date().timeIntervalSince(self.playbackAnchorTime) : 0)
+            let sync = PlaybackSync.decide(
+                estimated: currentEstimated, reported: info.position,
+                sinceSeek: Date().timeIntervalSince(self.lastSeekTimestamp),
+                seekPending: self.isSeekPending, trackChanged: trackChanged, isPlaying: self.isPlaying)
+            self.isSeekPending = sync.seekStillPending
+            if sync.resyncAnchor {
+                self.playbackAnchorPosition = info.position
+                self.playbackAnchorTime = Date()
+                self.currentPositionSeconds = info.position
             }
             
             if self.totalDurationSeconds.isFinite && !self.totalDurationSeconds.isNaN && self.totalDurationSeconds > 0 {
                 let dur = max(0.1, self.totalDurationSeconds)
                 let pos = max(0, min(dur, (self.currentPositionSeconds.isFinite && !self.currentPositionSeconds.isNaN) ? self.currentPositionSeconds : 0))
                 self.playbackProgress = max(0, min(1.0, pos / dur))
-                self.currentTime = self.formatTime(self.safeSeconds(pos))
-                self.totalDuration = self.formatTime(self.safeSeconds(dur))
+                self.setIfChanged(\.currentTime, self.formatTime(self.safeSeconds(pos)))
+                self.setIfChanged(\.totalDuration, self.formatTime(self.safeSeconds(dur)))
                 let rem = max(0, dur - pos)
-                self.remainingTime = "-\(self.formatTime(self.safeSeconds(rem)))"
+                self.setIfChanged(\.remainingTime, "-\(self.formatTime(self.safeSeconds(rem)))")
             } else {
                 self.playbackProgress = 0
-                self.currentTime = "0:00"
-                self.totalDuration = "0:00"
-                self.remainingTime = "-0:00"
+                self.setIfChanged(\.currentTime, "0:00")
+                self.setIfChanged(\.totalDuration, "0:00")
+                self.setIfChanged(\.remainingTime, "-0:00")
             }
             
             if self.isPlaying != wasPlaying {
-                if self.isPlaying {
+                if self.isPlaying && !self.isSeekPending {
                     self.playbackAnchorPosition = info.position
                     self.playbackAnchorTime = Date()
                 }
@@ -1644,6 +1656,7 @@ public class IslandState: ObservableObject {
         playbackAnchorPosition = currentPositionSeconds
         playbackAnchorTime = Date()
         lastSeekTimestamp = Date()
+        isSeekPending = true
         
         if validDuration > 0 {
             playbackProgress = max(0, min(1.0, currentPositionSeconds / validDuration))
@@ -1860,9 +1873,10 @@ public class IslandState: ObservableObject {
                         
                         self.currentPositionSeconds = clampedPos
                         self.playbackProgress = max(0, min(1.0, clampedPos / dur))
-                        self.currentTime = self.formatTime(self.safeSeconds(clampedPos))
+                        // Labels change once a second; only publish when the text actually changes.
+                        self.setIfChanged(\.currentTime, self.formatTime(self.safeSeconds(clampedPos)))
                         let rem = max(0, dur - clampedPos)
-                        self.remainingTime = "-\(self.formatTime(self.safeSeconds(rem)))"
+                        self.setIfChanged(\.remainingTime, "-\(self.formatTime(self.safeSeconds(rem)))")
                         
                         if self.isLyricsEnabled {
                             self.updateActiveLyricIndex(for: clampedPos)

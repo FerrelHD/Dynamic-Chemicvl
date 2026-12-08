@@ -2341,7 +2341,7 @@ public struct DynamicIslandView: View {
     
     // MARK: - Apple Music Mini Player Scrubber Bar (Thumbless, Thick Capsule with Spring Expansion)
     private func scrubberBarView() -> some View {
-        let displayProgress = isScrubbingAudio ? localScrubProgress : max(0, min(1.0, state.playbackProgress))
+        let displayProgress = localScrubProgress // only read while scrubbing; the bar itself uses livePlaybackFraction
         let maxDur = (state.totalDurationSeconds.isFinite && !state.totalDurationSeconds.isNaN && state.totalDurationSeconds > 0) ? state.totalDurationSeconds : 180.0
         let displayCurrentTime: String = {
             if isScrubbingAudio {
@@ -2367,9 +2367,12 @@ public struct DynamicIslandView: View {
                 .foregroundColor(.white.opacity(0.65))
                 .frame(minWidth: 34, alignment: .leading)
             
+            // ponytail: ~30 fps redraw only while playing; labels still follow the 0.2s ticker.
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.isPlaying || isScrubbingAudio)) { timeline in
             GeometryReader { geo in
                 let barWidth = geo.size.width
-                let currentWidth = barWidth * CGFloat(displayProgress)
+                let liveProgress = isScrubbingAudio ? localScrubProgress : state.livePlaybackFraction(at: timeline.date)
+                let currentWidth = barWidth * CGFloat(liveProgress)
                 
                 ZStack(alignment: .leading) {
                     // Track background (20% white opacity)
@@ -2408,6 +2411,7 @@ public struct DynamicIslandView: View {
                             }
                         }
                 )
+            }
             }
             .frame(height: 24)
             
