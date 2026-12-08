@@ -741,7 +741,7 @@ public struct SettingsWindowView: View {
                 Divider().background(Color.white.opacity(0.08)).padding(.leading, 16)
                 
                 // Row 3: Eye Expression Style (Kategori A)
-                settingRow(title: "Eye Expression Style", subtitle: "Personality style: Classic Oval, Kawaii Arcs (^_^), or Minimal Dots (••)") {
+                settingRow(title: "Eye Expression Style", subtitle: "Personality style: Classic Oval, Kawaii Arcs (^_^), Minimal Dots (••), or Pixel Spark") {
                     segmentedPicker(
                         options: MascotEyeStyle.allCases,
                         selection: Binding(

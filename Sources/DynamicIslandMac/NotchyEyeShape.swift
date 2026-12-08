@@ -100,6 +100,7 @@ public enum MascotEyeStyle: String, CaseIterable, Identifiable {
     case classic = "Classic Oval"
     case arcs = "Kawaii Arcs"
     case dots = "Minimal Dots"
+    case pixel = "Pixel Spark"
     
     public var id: String { rawValue }
     
@@ -108,6 +109,7 @@ public enum MascotEyeStyle: String, CaseIterable, Identifiable {
         case .classic: return "Classic"
         case .arcs: return "Kawaii"
         case .dots: return "Minimal"
+        case .pixel: return "Pixel"
         }
     }
 }
@@ -151,6 +153,14 @@ public struct MascotView: View {
     }
 
     public var body: some View {
+        if eyeStyle == .pixel {
+            PixelMascotView(model: model, size: size)
+        } else {
+            classicBody
+        }
+    }
+
+    private var classicBody: some View {
         ZStack {
             wavingHand
             face
@@ -324,7 +334,7 @@ public struct MascotView: View {
                     .scaleEffect(y: max(0.20, openness), anchor: .center)
                     .shadow(color: currentEyeShadow, radius: 0.75, x: 0, y: 0)
                 
-            case .dots:
+            case .dots, .pixel: // .pixel never reaches here; body routes it to PixelMascotView
                 Circle()
                     .fill(currentEyeColor)
                     .frame(width: size * eyeW, height: size * eyeW)
@@ -332,6 +342,45 @@ public struct MascotView: View {
                     .shadow(color: currentEyeShadow, radius: 0.75, x: 0, y: 0)
             }
         }
+    }
+}
+
+// MARK: - Pixel Spark Mascot (Claude-orange spark drawn from PixelSprite, ~8 fps)
+public struct PixelMascotView: View {
+    @ObservedObject public var model: MascotModel
+    public var size: CGFloat
+    @Environment(\.displayScale) private var displayScale
+
+    private static let orange = Color(red: 0.851, green: 0.467, blue: 0.341) // #D97757
+    private static let eye = Color(red: 0.08, green: 0.08, blue: 0.08)
+
+    public var body: some View {
+        // ponytail: TimelineView keeps ticking while the notch is visible; pause it if idle CPU shows up in Instruments.
+        TimelineView(.periodic(from: .now, by: 1.0 / 8.0)) { ctx in
+            Canvas { gc, canvasSize in
+                var pose = PixelSprite.Pose()
+                pose.frame = Int(ctx.date.timeIntervalSinceReferenceDate * 8)
+                pose.lookX = model.look.width > 0.8 ? 1 : (model.look.width < -0.8 ? -1 : 0)
+                pose.lookY = model.look.height > 0.8 ? 1 : (model.look.height < -0.8 ? -1 : 0)
+                pose.leftOpen = model.leftOpenness > 0.5
+                pose.rightOpen = model.rightOpenness > 0.5
+                pose.happy = model.smile > 0.5
+                pose.sleeping = model.isSleeping
+                pose.waving = model.greetingPhase == .waving
+
+                // Snap each sprite pixel to whole device pixels so edges stay crisp.
+                let n = CGFloat(PixelSprite.grid)
+                let cell = max(1, (size * displayScale / n).rounded(.down)) / displayScale
+                let origin = (canvasSize.width - cell * n) / 2
+                for px in PixelSprite.pixels(pose) {
+                    let rect = CGRect(x: origin + CGFloat(px.x) * cell, y: origin + CGFloat(px.y) * cell, width: cell, height: cell)
+                    let color: Color = px.ink == .eye ? Self.eye : (px.ink == .zzz ? .white.opacity(0.8) : Self.orange)
+                    gc.fill(Path(rect), with: .color(color))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .scaleEffect(model.mascotScale) // keep greeting pop-in/out; skip tilt so pixels stay square
     }
 }
 
