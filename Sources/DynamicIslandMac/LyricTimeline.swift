@@ -1,0 +1,48 @@
+import Foundation
+
+public struct LyricLine: Identifiable, Equatable {
+    public let id = UUID()
+    public let timestamp: Double
+    public let text: String
+
+    public init(timestamp: Double, text: String) {
+        self.timestamp = timestamp
+        self.text = text
+    }
+
+    /// Empty text = instrumental break, drawn as Apple-Music-style "• • •".
+    public var isInterlude: Bool { text.isEmpty }
+}
+
+// MARK: - Lyric timing helpers (pure, Foundation-only so Tests/LyricTimelineCheck.swift compiles it alone)
+public enum LyricTimeline {
+    /// Breaks shorter than this aren't worth a dots row.
+    public static let minInterlude: Double = 3.0
+
+    /// Keeps only meaningful breaks: adds an intro break when singing starts late, drops short or
+    /// repeated breaks and a trailing one.
+    public static func normalize(_ sorted: [LyricLine]) -> [LyricLine] {
+        var out: [LyricLine] = []
+        if let first = sorted.first(where: { !$0.isInterlude }), first.timestamp >= minInterlude {
+            out.append(LyricLine(timestamp: 0, text: ""))
+        }
+        for (i, line) in sorted.enumerated() {
+            if line.isInterlude {
+                guard let next = sorted[(i + 1)...].first(where: { !$0.isInterlude }),
+                      next.timestamp - line.timestamp >= minInterlude,
+                      out.last.map({ !$0.isInterlude }) ?? false else { continue }
+            }
+            out.append(line)
+        }
+        return out
+    }
+
+    /// 0...1 progress through line `idx` (until the next line starts). Last line uses `fallbackLength`.
+    public static func progress(of idx: Int, in lines: [LyricLine], at position: Double, fallbackLength: Double = 4) -> Double {
+        guard lines.indices.contains(idx) else { return 0 }
+        let start = lines[idx].timestamp
+        let end = idx + 1 < lines.count ? lines[idx + 1].timestamp : start + fallbackLength
+        guard end > start else { return 1 }
+        return max(0, min(1, (position - start) / (end - start)))
+    }
+}

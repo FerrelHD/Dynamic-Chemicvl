@@ -262,6 +262,9 @@ public struct DynamicIslandView: View {
     @State private var lastUserLyricScroll: Date = Date.distantPast
     @State private var lyricScrollMonitor: Any? = nil
     @State private var isHoveringLyrics: Bool = false
+    @State private var lyricUserOffset: CGFloat = 0
+    @State private var lyricFrozenFocus: Int? = nil
+    @State private var lyricRowHeights: [Int: CGFloat] = [:]
     @State private var showOnlyActiveTodos: Bool = false
     @State private var lastTabSwipeTime: Date = Date.distantPast
     @State private var hoveredDotLabel: String? = nil
@@ -2214,129 +2217,205 @@ public struct DynamicIslandView: View {
     }
     
     private var lyricsListScrollView: some View {
+        Group {
+            if state.isLyricsSynced { syncedLyricsView } else { plainLyricsScrollView }
+        }
+        .onHover { isHoveringLyrics = $0 }
+        .onAppear { installLyricScrollMonitor() }
+        .onDisappear {
+            if let m = lyricScrollMonitor { NSEvent.removeMonitor(m) }
+            lyricScrollMonitor = nil
+        }
+        .onChange(of: state.currentTrackToken) { _ in
+            lyricUserOffset = 0
+            lyricFrozenFocus = nil
+            lyricRowHeights = [:]
+        }
+    }
+
+    private var plainLyricsScrollView: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Unsynced lyrics")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.48))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                    .padding(.top, 4)
+                ForEach(state.lyricsLines.indices, id: \.self) { idx in
+                    Text(state.lyricsLines[idx].text)
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white.opacity(0.88))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.trailing, 22)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Color.clear.frame(height: 20)
+            }
+            .padding(.horizontal, 6)
+        }
+    }
+
+    // MARK: Apple-Music-style synced lyrics: manual offset + per-row staggered spring (no ScrollView/scrollTo)
+    private static let lyricSpacing: CGFloat = 14
+
+    private var syncedLyricsView: some View {
         GeometryReader { geo in
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: state.isLyricsSynced ? 14 : 10) {
-                        if state.isLyricsSynced {
-                            // Dynamic top space agar baris pertama bisa berada di anchor 0.38
-                            Color.clear.frame(height: max(20, geo.size.height * 0.38))
-                        } else {
-                            Text("Unsynced lyrics")
-                                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                .foregroundColor(.white.opacity(0.48))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(Color.white.opacity(0.10)))
-                                .padding(.top, 4)
-                        }
-                        
-                        ForEach(state.lyricsLines.indices, id: \.self) { idx in
-                            lyricRowButton(line: state.lyricsLines[idx], idx: idx, proxy: proxy)
-                        }
-                        
-                        if state.isLyricsSynced {
-                            // Dynamic bottom space agar baris terakhir bisa berada di anchor 0.38
-                            Color.clear.frame(height: max(40, geo.size.height * 0.62))
-                        } else {
-                            Color.clear.frame(height: 20)
-                        }
-                    }
-                    .padding(.horizontal, 6)
-                }
-                .onHover { hovering in
-                    isHoveringLyrics = hovering
-                }
-                .onAppear {
-                    scrollToActiveLyric(proxy: proxy, animated: false)
-                    
-                    if let m = lyricScrollMonitor { NSEvent.removeMonitor(m) }
-                    lyricScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-                        if isHoveringLyrics {
-                            lastUserLyricScroll = Date()
-                        }
-                        return event
-                    }
-                }
-                .onDisappear {
-                    if let m = lyricScrollMonitor { NSEvent.removeMonitor(m) }
-                    lyricScrollMonitor = nil
-                }
-                .onChange(of: state.currentLyricIndex) { newIdx in
-                    guard let newIdx = newIdx,
-                          Date().timeIntervalSince(lastUserLyricScroll) > 3.0 else { return }
-                    withAnimation(.spring(response: 0.55, dampingFraction: 0.82)) {
-                        proxy.scrollTo(newIdx, anchor: UnitPoint(x: 0.5, y: 0.38))
-                    }
-                }
-                .onChange(of: state.isLoadingLyrics) { loading in
-                    if !loading {
-                        scrollToActiveLyric(proxy: proxy, animated: true)
-                    }
-                }
-                .onChange(of: state.isLyricsEnabled) { enabled in
-                    if enabled {
-                        scrollToActiveLyric(proxy: proxy, animated: true)
-                    }
-                }
-            }
-        }
-    }
-    
-    private func scrollToActiveLyric(proxy: ScrollViewProxy, animated: Bool) {
-        guard let idx = state.currentLyricIndex, state.lyricsLines.indices.contains(idx) else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            if animated {
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.82)) {
-                    proxy.scrollTo(idx, anchor: UnitPoint(x: 0.5, y: 0.38))
-                }
-            } else {
-                proxy.scrollTo(idx, anchor: UnitPoint(x: 0.5, y: 0.38))
-            }
-        }
-    }
-    
-    @ViewBuilder
-    private func lyricRowButton(line: LyricLine, idx: Int, proxy: ScrollViewProxy) -> some View {
-        if !state.isLyricsSynced {
-            Text(line.text)
-                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                .foregroundColor(.white.opacity(0.88))
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.trailing, 22)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .id(idx)
-        } else {
+            let lines = state.lyricsLines
             let active = state.currentLyricIndex
-            let isCurrent = (active == idx)
-            let distance = active.map { abs($0 - idx) } ?? 4
-            let blur: CGFloat = isCurrent ? 0 : min(CGFloat(distance), 4) * 0.7
-            
-            Button(action: {
-                lastUserLyricScroll = .distantPast // Reset manual scroll timer so it jumps immediately
-                state.seekTo(line.timestamp)
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) {
-                    proxy.scrollTo(idx, anchor: UnitPoint(x: 0.5, y: 0.38))
+            let focus = lyricFrozenFocus ?? active ?? 0
+            let tops = lyricRowTops(count: lines.count)
+            let anchorY = geo.size.height * 0.32
+            let baseOffset = anchorY - (tops.indices.contains(focus) ? tops[focus] : 0) + lyricUserOffset
+            let browsing = lyricFrozenFocus != nil
+
+            ZStack(alignment: .topLeading) {
+                ForEach(lines.indices, id: \.self) { idx in
+                    lyricRow(lines[idx], idx: idx, active: active, browsing: browsing)
+                        .background(GeometryReader { g in
+                            Color.clear.preference(key: LyricRowHeightsKey.self, value: [idx: g.size.height])
+                        })
+                        .offset(y: tops[idx] + baseOffset)
+                        .animation(lyricWave(idx: idx, focus: focus), value: active)
                 }
-            }) {
-                Text(line.text)
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.trailing, 22)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .opacity(isCurrent ? 1.0 : 0.38)
-                    .blur(radius: blur)
-                    .scaleEffect(isCurrent ? 1.0 : 0.92, anchor: .leading)
-                    .animation(.spring(response: 0.45, dampingFraction: 0.8), value: isCurrent)
             }
-            .buttonStyle(.plain)
-            .id(idx)
+            .id(state.currentTrackToken)
+            .padding(.horizontal, 6)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .clipped()
+            .mask(LinearGradient(stops: [
+                .init(color: .clear, location: 0), .init(color: .black, location: 0.12),
+                .init(color: .black, location: 0.80), .init(color: .clear, location: 1),
+            ], startPoint: .top, endPoint: .bottom))
+            .onPreferenceChange(LyricRowHeightsKey.self) { lyricRowHeights = $0 }
         }
+    }
+
+    private func lyricRowTops(count: Int) -> [CGFloat] {
+        var y: CGFloat = 0
+        return (0..<count).map { i in
+            defer { y += (lyricRowHeights[i] ?? 22) + Self.lyricSpacing }
+            return y
+        }
+    }
+
+    /// The line above the new one moves first, then each following line ~35ms later: the Apple Music "wave".
+    private func lyricWave(idx: Int, focus: Int) -> Animation {
+        let step = Double(min(8, max(0, idx - focus + 1)))
+        return .spring(response: 0.55, dampingFraction: 0.86).delay(step * 0.035)
+    }
+
+    private func installLyricScrollMonitor() {
+        if let m = lyricScrollMonitor { NSEvent.removeMonitor(m) }
+        lyricScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            guard isHoveringLyrics else { return event }
+            lastUserLyricScroll = Date()
+            guard state.isLyricsSynced else { return event } // plain lyrics scroll natively
+            if lyricFrozenFocus == nil { lyricFrozenFocus = state.currentLyricIndex ?? 0 }
+            let dy = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
+            let limit = lyricRowTops(count: state.lyricsLines.count).last ?? 0
+            lyricUserOffset = max(-limit, min(limit, lyricUserOffset + dy))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.1) {
+                guard Date().timeIntervalSince(lastUserLyricScroll) >= 3.0, lyricFrozenFocus != nil else { return }
+                returnLyricsToActive()
+            }
+            return nil
+        }
+    }
+
+    private func returnLyricsToActive() {
+        withAnimation(.spring(response: 0.6, dampingFraction: 0.86)) {
+            lyricUserOffset = 0
+            lyricFrozenFocus = nil
+        }
+    }
+
+    @ViewBuilder
+    private func lyricRow(_ line: LyricLine, idx: Int, active: Int?, browsing: Bool) -> some View {
+        let isCurrent = active == idx
+        let distance = active.map { abs($0 - idx) } ?? 4
+        // ponytail: no blur past 5 rows away; they're faded/clipped anyway and blur is costly on old GPUs.
+        let blur: CGFloat = (isCurrent || browsing || distance > 5) ? 0 : CGFloat(distance) * 0.7
+
+        Button(action: {
+            lastUserLyricScroll = .distantPast
+            returnLyricsToActive()
+            state.seekTo(line.timestamp)
+        }) {
+            Group {
+                if line.isInterlude {
+                    lyricInterlude(idx: idx, isCurrent: isCurrent)
+                } else {
+                    lyricText(line.text, idx: idx, isCurrent: isCurrent)
+                }
+            }
+            .padding(.trailing, 22)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .opacity(isCurrent ? 1.0 : (browsing ? 0.6 : 0.38))
+            .blur(radius: blur)
+            .scaleEffect(isCurrent ? 1.0 : 0.92, anchor: .leading)
+            .animation(.spring(response: 0.45, dampingFraction: 0.8), value: isCurrent)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func lyricProgress(idx: Int, at date: Date) -> Double {
+        LyricTimeline.progress(of: idx, in: state.lyricsLines,
+                               at: state.livePosition(at: date) + state.lyricSyncLeadSeconds)
+    }
+
+    @ViewBuilder
+    private func lyricText(_ text: String, idx: Int, isCurrent: Bool) -> some View {
+        let base = Text(text)
+            .font(.system(size: 15, weight: .bold, design: .rounded))
+            .multilineTextAlignment(.leading)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+        if isCurrent {
+            // Active line fills left-to-right over its duration (LRC is line-timed, so this approximates karaoke).
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.isPlaying)) { tl in
+                let p = CGFloat(lyricProgress(idx: idx, at: tl.date))
+                base.foregroundColor(.white.opacity(0.55))
+                    .overlay(
+                        base.foregroundColor(.white)
+                            .mask(LinearGradient(stops: [
+                                .init(color: .white, location: p),
+                                .init(color: .clear, location: min(1, p + 0.12)),
+                            ], startPoint: .leading, endPoint: .trailing))
+                    )
+            }
+        } else {
+            base.foregroundColor(.white)
+        }
+    }
+
+    @ViewBuilder
+    private func lyricInterlude(idx: Int, isCurrent: Bool) -> some View {
+        if isCurrent {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.isPlaying)) { tl in
+                let p = lyricProgress(idx: idx, at: tl.date)
+                let breath = 1 + 0.08 * sin(tl.date.timeIntervalSinceReferenceDate * 2 * .pi / 1.6)
+                lyricDots(progress: p).scaleEffect(CGFloat(breath), anchor: .leading)
+            }
+        } else {
+            lyricDots(progress: 0)
+        }
+    }
+
+    /// "• • •" that light up one by one across the break.
+    private func lyricDots(progress: Double) -> some View {
+        HStack(spacing: 6) {
+            ForEach(0..<3, id: \.self) { i in
+                let lit = max(0, min(1, progress * 3 - Double(i)))
+                Circle()
+                    .fill(Color.white.opacity(0.35 + 0.65 * lit))
+                    .frame(width: 7, height: 7)
+            }
+        }
+        .padding(.vertical, 6)
     }
     
     // MARK: - Apple Music Mini Player Scrubber Bar (Thumbless, Thick Capsule with Spring Expansion)
@@ -4269,5 +4348,13 @@ private struct SyncedCalendarEventRowView: View {
                 isRowHovered = hovering
             }
         }
+    }
+}
+
+// Measured heights of synced lyric rows, keyed by line index.
+private struct LyricRowHeightsKey: PreferenceKey {
+    static var defaultValue: [Int: CGFloat] = [:]
+    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { $1 })
     }
 }

@@ -615,6 +615,13 @@ public class IslandState: ObservableObject {
     private var lastSeekTimestamp: Date = .distantPast
     private var isSeekPending = false
 
+    /// Playback position extrapolated to `date` (drives the lyric fill without per-tick publishing).
+    public func livePosition(at date: Date) -> Double {
+        let dur = totalDurationSeconds.isFinite && totalDurationSeconds > 0 ? totalDurationSeconds : .greatestFiniteMagnitude
+        return PlaybackSync.position(anchor: playbackAnchorPosition, anchorTime: playbackAnchorTime,
+                                     now: date, isPlaying: isPlaying, duration: dur)
+    }
+
     /// Smooth per-frame playback fraction for the scrubber (the 0.2s ticker only drives the labels).
     public func livePlaybackFraction(at date: Date) -> Double {
         guard totalDurationSeconds.isFinite, totalDurationSeconds > 0 else { return 0 }

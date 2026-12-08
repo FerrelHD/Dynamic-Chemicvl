@@ -1,16 +1,5 @@
 import Foundation
 
-public struct LyricLine: Identifiable, Equatable {
-    public let id = UUID()
-    public let timestamp: Double
-    public let text: String
-    
-    public init(timestamp: Double, text: String) {
-        self.timestamp = timestamp
-        self.text = text
-    }
-}
-
 public struct LyricsResult {
     public let lines: [LyricLine]
     public let isSynced: Bool
