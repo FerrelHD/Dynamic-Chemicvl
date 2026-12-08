@@ -9,6 +9,20 @@ APP_NAME="NotchFlow"
 VERSION="1.0.0"
 OUTPUT="DynamicIslandMac"
 
+# Wraps a compiled binary into $APP_NAME.app and ad-hoc signs it.
+bundle_app() {
+    APP_BUNDLE="$APP_NAME.app"
+    rm -rf "$APP_BUNDLE"
+    mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
+    cp "$1" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+    cp Resources/Info.plist "$APP_BUNDLE/Contents/Info.plist"
+    cp Resources/AppIcon.icns "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+    cp Resources/MascotHand*.png "$APP_BUNDLE/Contents/Resources/"
+    chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+    echo "🔏 Ad-hoc code signing $APP_BUNDLE..."
+    codesign --force --deep -s - "$APP_BUNDLE"
+}
+
 case "$1" in
   run)
     echo "🔨 Compiling $APP_NAME for local architecture..."
@@ -20,6 +34,17 @@ case "$1" in
     echo "🔨 Compiling $APP_NAME..."
     swiftc -O -sdk "$SDK_PATH" -target "x86_64-apple-macos12.0" Sources/DynamicIslandMac/*.swift -o "$OUTPUT"
     echo "✅ Successfully built: $DIR/$OUTPUT ($(du -h "$OUTPUT" | cut -f1))"
+    ;;
+  dev)
+    # Fast preview: unoptimized, host arch only, bundled and relaunched. Not for distribution.
+    echo "⚡ Dev build (-Onone, x86_64)..."
+    mkdir -p .build/dev
+    swiftc -Onone -sdk "$SDK_PATH" -target "x86_64-apple-macos12.0" Sources/DynamicIslandMac/*.swift -o .build/dev/$APP_NAME
+    bundle_app .build/dev/$APP_NAME
+    pkill -x "$APP_NAME" || true
+    sleep 1
+    open "$APP_NAME.app"
+    echo "✅ Dev build running: $DIR/$APP_NAME.app"
     ;;
   universal)
     echo "🔨 Compiling Universal Binary (x86_64 + arm64)..."
@@ -34,19 +59,7 @@ case "$1" in
     echo "📦 Building $APP_NAME.app bundle (Universal Binary)..."
     $0 universal
     
-    APP_BUNDLE="$APP_NAME.app"
-    rm -rf "$APP_BUNDLE"
-    mkdir -p "$APP_BUNDLE/Contents/MacOS"
-    mkdir -p "$APP_BUNDLE/Contents/Resources"
-    
-    cp .build/universal/$APP_NAME "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
-    cp Resources/Info.plist "$APP_BUNDLE/Contents/Info.plist"
-    cp Resources/AppIcon.icns "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
-    cp Resources/MascotHand*.png "$APP_BUNDLE/Contents/Resources/"
-    chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
-    
-    echo "🔏 Ad-hoc code signing $APP_BUNDLE..."
-    codesign --force --deep -s - "$APP_BUNDLE"
+    bundle_app .build/universal/$APP_NAME
     echo "✅ $APP_BUNDLE created successfully!"
     ;;
   dmg)
@@ -71,6 +84,6 @@ case "$1" in
     echo "🧹 Clean complete."
     ;;
   *)
-    echo "Usage: ./build.sh [run | build | universal | app | dmg | clean]"
+    echo "Usage: ./build.sh [run | build | dev | universal | app | dmg | clean]"
     ;;
 esac
