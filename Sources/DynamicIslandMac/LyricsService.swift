@@ -355,12 +355,12 @@ public class LyricsService {
             }
             guard !times.isEmpty else { continue }
 
+            // Empty timed lines mark instrumental breaks; LyricTimeline.normalize keeps the long ones.
             let text = ns.substring(from: cursor).trimmingCharacters(in: .whitespaces)
-            guard !text.isEmpty else { continue }
             for t in times {
                 lines.append(LyricLine(timestamp: max(0, t - offset), text: text))
             }
         }
-        return lines.sorted { $0.timestamp < $1.timestamp }
+        return LyricTimeline.normalize(lines.sorted { $0.timestamp < $1.timestamp })
     }
 }
