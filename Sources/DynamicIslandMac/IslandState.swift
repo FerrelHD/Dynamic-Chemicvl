@@ -597,6 +597,8 @@ public class IslandState: ObservableObject {
     @Published public var lyricsErrorMessage: String? = nil
     public let lyricSyncLeadSeconds: Double = 0.5
     private var lastLoadedLyricsTrack: String = ""
+    private var lastLoadedLyricsDuration: Double = 0
+    private var lastLoadedLyricsAlbum: String = ""
     private var lyricsRequestID = UUID()
     private var lyricsDebounce: DispatchWorkItem?
     
@@ -849,6 +851,7 @@ public class IslandState: ObservableObject {
             let wasPlaying = self.isPlaying
             let trackChanged = (self.trackTitle != info.title || self.artistName != info.artist)
             let durationChanged = abs(self.totalDurationSeconds - info.duration) > 1.0 && info.duration > 0
+            let albumChanged = self.albumName != info.album && !info.album.isEmpty
             
             self.setIfChanged(\.isPlaying, info.isPlaying)
             self.setIfChanged(\.trackTitle, info.title)
@@ -875,6 +878,8 @@ public class IslandState: ObservableObject {
                 self.lyricsErrorMessage = nil
                 self.isLoadingLyrics = false
                 self.lastLoadedLyricsTrack = ""
+                self.lastLoadedLyricsDuration = 0
+                self.lastLoadedLyricsAlbum = ""
             }
             
             if let artData = info.artworkData, !artData.isEmpty {
@@ -926,7 +931,9 @@ public class IslandState: ObservableObject {
                 self.updatePlaybackTicker()
             }
             
-            if (trackChanged || (durationChanged && self.lyricsLines.isEmpty)) && self.isLyricsEnabled {
+            if (trackChanged
+                || (durationChanged && (self.lyricsLines.isEmpty || self.lastLoadedLyricsDuration <= 0))
+                || (albumChanged && self.lyricsLines.isEmpty)) && self.isLyricsEnabled {
                 self.scheduleLoadLyrics()
             }
         }
@@ -1726,16 +1733,18 @@ public class IslandState: ObservableObject {
 
     public func loadLyrics(force: Bool = false) {
         guard !trackTitle.isEmpty && trackTitle != "No Media Playing" else { return }
-        let currentTrackKey = "\(trackTitle)_\(artistName)"
+        let currentTrackKey = LyricsService.trackKey(title: trackTitle, artist: artistName, album: albumName, duration: totalDurationSeconds)
         if !force && lastLoadedLyricsTrack == currentTrackKey && !lyricsLines.isEmpty { return }
         
         lastLoadedLyricsTrack = currentTrackKey
+        lastLoadedLyricsDuration = totalDurationSeconds
+        lastLoadedLyricsAlbum = albumName
         isLoadingLyrics = true
         lyricsErrorMessage = nil
         let requestID = UUID()
         self.lyricsRequestID = requestID
         
-        LyricsService.shared.fetchLyrics(title: trackTitle, artist: artistName, duration: totalDurationSeconds) { [weak self] result in
+        LyricsService.shared.fetchLyrics(title: trackTitle, artist: artistName, album: albumName, duration: totalDurationSeconds) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, self.lyricsRequestID == requestID else { return }
                 self.isLoadingLyrics = false
