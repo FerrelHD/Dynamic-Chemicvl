@@ -62,16 +62,17 @@ public class LyricsService {
         return URL(string: "\(base)?\(query)")
     }
 
-    private func getJSON(_ url: URL?, _ done: @escaping (Any?) -> Void) {
-        guard let url = url else { done(nil); return }
+    private func getJSON(_ url: URL?, _ done: @escaping (Any?, Int) -> Void) {
+        guard let url = url else { done(nil, 0); return }
         var req = URLRequest(url: url)
         req.setValue("DynamicIslandMac/1.0 (Macintosh; Intel Mac OS X 12_7_6)", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 4
         URLSession.shared.dataTask(with: req) { data, response, _ in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard let data = data,
-                  let http = response as? HTTPURLResponse, http.statusCode == 200,
-                  let obj = try? JSONSerialization.jsonObject(with: data) else { done(nil); return }
-            done(obj)
+                  code == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) else { done(nil, code); return }
+            done(obj, code)
         }.resume()
     }
     
@@ -97,10 +98,14 @@ public class LyricsService {
     // MARK: - Offset manual per lagu
     
     /// Kunci yang sama dengan yang dipakai cache lirik, agar offset menempel ke lagu + versi (durasi) yang diputar.
-    public static func trackKey(title: String, artist: String, duration: Double) -> String {
+    public static func trackKey(title: String, artist: String, album: String = "", duration: Double) -> String {
         let clean = cleanTrackTitle(title)
         let dur = (duration.isFinite && duration > 0) ? duration : 0
-        return "\(clean.lowercased())|\(artist.lowercased())|\(Int(dur))"
+        let normAlbum = TitleMatching.core(album)
+        if normAlbum.isEmpty {
+            return "\(clean.lowercased())|\(artist.lowercased())|\(Int(dur))"
+        }
+        return "\(clean.lowercased())|\(artist.lowercased())|\(normAlbum)|\(Int(dur))"
     }
     
     public func userOffset(forKey key: String) -> Double {
@@ -118,49 +123,89 @@ public class LyricsService {
     
     // MARK: - Pencocokan dengan skor
     
-    /// Judul + artis harus cocok. Durasi hanya dipakai untuk memilih kandidat terdekat:
-    /// - ada artis terverifikasi: selisih sampai 45 detik masih diterima (video sering punya intro/outro)
-    /// - tanpa artis: tetap ketat (5 detik) karena buktinya lebih sedikit
-    static func pickLines(_ items: [[String: Any]], title: String, artist: String, duration: Double, allowPlain: Bool = false) -> LyricsResult? {
+    struct ScoredMatch {
+        let result: LyricsResult
+        let score: Double
+        let durationDiff: Double
+        let tagsMatch: Bool
+    }
+
+    /// Judul + artis harus cocok. Kandidat diberi skor gabungan dari selisih durasi, tag versi/aransemen, dan kecocokan album/judul/artis.
+    static func pickLines(_ items: [[String: Any]], title: String, artist: String, album: String = "", duration: Double, allowPlain: Bool = false) -> LyricsResult? {
+        pickScored(items, title: title, artist: artist, album: album, duration: duration, allowPlain: allowPlain)?.result
+    }
+
+    static func pickScored(_ items: [[String: Any]], title: String, artist: String, album: String = "", duration: Double, allowPlain: Bool = false) -> ScoredMatch? {
         let wantTitle = TitleMatching.core(title)
         guard !wantTitle.isEmpty else { return nil }
         let needArtist = !artist.isEmpty
         // Tanpa artis DAN tanpa durasi tidak ada cukup bukti: lebih baik tidak cocok sama sekali.
         if !needArtist && duration <= 0 { return nil }
-        let maxGap: Double = needArtist ? 45 : 5
+        let wantAlbum = TitleMatching.core(album)
+        let hasAlbum = !wantAlbum.isEmpty
+        let maxGap: Double = needArtist ? (hasAlbum ? 20 : 45) : 3
+        let wantTags = TitleMatching.versionTags(title)
+        let wantNormTitle = TitleMatching.normalize(title)
+        let wantNormArtist = TitleMatching.normalize(artist)
 
-        var bestSynced: (lines: [LyricLine], diff: Double)?
-        var bestPlain: (lines: [LyricLine], diff: Double)?
+        var bestSynced: ScoredMatch?
+        var bestPlain: ScoredMatch?
 
         for entry in items {
-            guard TitleMatching.core(entry["trackName"] as? String ?? "") == wantTitle else { continue }
+            if (entry["instrumental"] as? Bool) == true { continue }
+            let entryTrack = entry["trackName"] as? String ?? ""
+            guard TitleMatching.core(entryTrack) == wantTitle else { continue }
+            let entryArtist = entry["artistName"] as? String ?? ""
             if needArtist {
-                guard TitleMatching.artistsMatch(entry["artistName"] as? String ?? "", artist) else { continue }
+                guard TitleMatching.artistsMatch(entryArtist, artist) else { continue }
             }
-            let d = entry["duration"] as? Double ?? 0
-            if !needArtist && d <= 0 { continue }
-            let diff = (duration > 0 && d > 0) ? abs(d - duration) : 0
-            guard diff <= maxGap else { continue }
+            let d = (entry["duration"] as? NSNumber)?.doubleValue ?? 0
+            let diff: Double
+            if duration > 0 {
+                if d > 0 {
+                    diff = abs(d - duration)
+                    guard diff <= maxGap else { continue }
+                } else {
+                    if !needArtist { continue }
+                    // Penalti untuk kandidat tanpa durasi agar tidak mengalahkan kandidat dengan durasi cocok
+                    diff = maxGap + 10
+                }
+            } else {
+                if !needArtist && d <= 0 { continue }
+                diff = 0
+            }
+
+            let entryTags = TitleMatching.versionTags(entryTrack)
+            if (entryTags.contains("karaoke") || entryTags.contains("instrumental"))
+                && !wantTags.contains("karaoke") && !wantTags.contains("instrumental") {
+                continue
+            }
+            let tagMismatchCount = entryTags.symmetricDifference(wantTags).count
+            var score = diff + 25.0 * Double(tagMismatchCount)
+
+            let entryAlbum = entry["albumName"] as? String ?? ""
+            if hasAlbum && TitleMatching.core(entryAlbum) == wantAlbum { score -= 4.0 }
+            if !wantNormTitle.isEmpty && TitleMatching.normalize(entryTrack) == wantNormTitle { score -= 2.0 }
+            if needArtist && !wantNormArtist.isEmpty && TitleMatching.normalize(entryArtist) == wantNormArtist { score -= 1.5 }
+            let tagsMatch = (tagMismatchCount == 0)
 
             if let synced = entry["syncedLyrics"] as? String, !synced.isEmpty {
                 let parsed = parseLRC(synced)
-                if !parsed.isEmpty && (bestSynced == nil || diff < bestSynced!.diff) {
-                    bestSynced = (parsed, diff)
+                if !parsed.isEmpty && (bestSynced == nil || score < bestSynced!.score) {
+                    bestSynced = ScoredMatch(result: LyricsResult(lines: parsed, isSynced: true),
+                                             score: score, durationDiff: diff, tagsMatch: tagsMatch)
                 }
             } else if allowPlain, let plain = entry["plainLyrics"] as? String, !plain.isEmpty {
                 let parsed = parsePlain(plain)
-                if !parsed.isEmpty && (bestPlain == nil || diff < bestPlain!.diff) {
-                    bestPlain = (parsed, diff)
+                if !parsed.isEmpty && (bestPlain == nil || score < bestPlain!.score) {
+                    bestPlain = ScoredMatch(result: LyricsResult(lines: parsed, isSynced: false),
+                                            score: score, durationDiff: diff, tagsMatch: tagsMatch)
                 }
             }
         }
 
-        if let chosen = bestSynced {
-            return LyricsResult(lines: chosen.lines, isSynced: true)
-        }
-        if allowPlain, let chosen = bestPlain {
-            return LyricsResult(lines: chosen.lines, isSynced: false)
-        }
+        if let chosen = bestSynced { return chosen }
+        if allowPlain, let chosen = bestPlain { return chosen }
         return nil
     }
 
@@ -179,8 +224,14 @@ public class LyricsService {
             of: #"(?i)\s*[\(\[]?\s*(?:feat|ft|featuring)\.?\s[^\)\]]*[\)\]]?"#,
             with: "", options: .regularExpression)
         simple = simple.replacingOccurrences(
-            of: #"(?i)\s*[-–—]\s*(?:(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|single\s+version|radio\s+edit|album\s+version|taylor'?s\s+version|mono|stereo|acoustic(?:\s+version)?|live(?:\s+.*)?|demo|slowed.*|sped\s*up.*|speed\s*up.*|remix.*|from\s+.*)$"#,
+            of: #"(?i)\s*[\(\[]\s*with\s+[^\)\]]*[\)\]]"#,
             with: "", options: .regularExpression)
+        simple = simple.replacingOccurrences(
+            of: #"(?i)\s*[-–—]\s*(?:(?:\d{4}\s+)?(?:digital\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:\d{4}\s+)?mix\b.*|single\s+version|radio\s+edit|album\s+version|taylor'?s\s+version|mono|stereo|acoustic(?:\s+version)?|live(?:\s+.*)?|demo|slowed.*|sped\s*up.*|speed\s*up.*|remix.*|extended.*|unplugged.*|stripped.*|tv\s+size.*|edit\b.*|from\s+.*)$"#,
+            with: "", options: .regularExpression)
+        let noBrackets = simple.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !noBrackets.isEmpty { simple = noBrackets }
         return simple.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     
@@ -198,30 +249,32 @@ public class LyricsService {
         let simple = stripVersionTags(title)
         add(simple, artist)
         
-        // Artis pertama saja untuk "A, B" atau "A & B"
-        if let first = artist.split(whereSeparator: { $0 == "," || $0 == "&" }).first {
-            add(simple, String(first))
+        // Artis pertama saja untuk kolaborasi ("A, B", "A & B", "A x B", "A feat. B")
+        if let first = TitleMatching.rawArtistParts(artist).first {
+            add(title, first)
+            add(simple, first)
         }
         
         // Judul dan artis tertukar (upload berformat "Judul - Artis")
         if !artist.isEmpty {
             add(artist, title)
-            add(stripVersionTags(artist), stripVersionTags(title))
+            add(stripVersionTags(artist), simple)
         }
         
         return out
     }
     
     // MARK: - Fetch
-    public func fetchLyrics(title: String, artist: String, duration: Double = 0,
+    public func fetchLyrics(title: String, artist: String, album: String = "", duration: Double = 0,
                             completion: @escaping (Result<LyricsResult, Error>) -> Void) {
-        let clean = LyricsService.cleanTrackTitle(title)
+        let rawTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = LyricsService.cleanTrackTitle(rawTitle)
         let notFound = NSError(domain: "LyricsService", code: 404,
                                userInfo: [NSLocalizedDescriptionKey: "No lyrics found for this track"])
         guard !clean.isEmpty, clean != "No Media Playing" else { completion(.failure(notFound)); return }
 
         let dur = (duration.isFinite && duration > 0) ? duration : 0
-        let key = LyricsService.trackKey(title: title, artist: artist, duration: dur)
+        let key = LyricsService.trackKey(title: rawTitle, artist: artist, album: album, duration: dur)
 
         self.cacheLock.lock()
         self.latestKey = key
@@ -243,7 +296,7 @@ public class LyricsService {
         self.inFlightCallbacks[key] = [completion]
         self.cacheLock.unlock()
 
-        self.lookup(title: clean, artist: artist, duration: dur) { [weak self] result, definitive in
+        self.lookup(rawTitle: rawTitle, cleanTitle: clean, artist: artist, album: album, duration: dur) { [weak self] result, definitive in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.cacheLock.lock()
@@ -269,57 +322,147 @@ public class LyricsService {
 
     private struct Attempt {
         let params: [(String, String)]
-        let title: String
+        let matchTitle: String
         let artist: String
     }
 
     /// `definitive` = true kalau LRCLIB benar-benar menjawab (bukan gagal jaringan), jadi "tidak ada" boleh diingat.
-    private func lookup(title: String, artist: String, duration: Double,
+    private func lookup(rawTitle: String, cleanTitle: String, artist: String, album: String, duration: Double,
                         done: @escaping (LyricsResult?, Bool) -> Void) {
         let hasArtist = !artist.isEmpty && !MediaService.isGenericArtistName(artist)
+        let trimmedAlbum = album.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isValidAlbum = !trimmedAlbum.isEmpty && trimmedAlbum.lowercased() != "system audio"
+        let albumParam = isValidAlbum ? trimmedAlbum : ""
         let artistForSearch = hasArtist ? artist : ""
+        let simpleTitle = LyricsService.stripVersionTags(rawTitle)
 
-        var attempts: [Attempt] = []
-        for v in LyricsService.queryVariants(title: title, artist: artistForSearch) {
+        var exactAttempts: [[(String, String)]] = []
+        func addExact(_ track: String, _ albumName: String) {
+            let t = track.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return }
+            var p: [(String, String)] = [("track_name", t), ("artist_name", artist)]
+            if !albumName.isEmpty { p.append(("album_name", albumName)) }
+            if duration >= 1 && duration <= 3600 {
+                p.append(("duration", String(Int(duration.rounded()))))
+            }
+            if !exactAttempts.contains(where: { $0.elementsEqual(p, by: { $0.0 == $1.0 && $0.1.lowercased() == $1.1.lowercased() }) }) {
+                exactAttempts.append(p)
+            }
+        }
+        if hasArtist && (duration > 0 || isValidAlbum) {
+            if isValidAlbum { addExact(rawTitle, albumParam) }
+            addExact(rawTitle, "")
+            if cleanTitle != rawTitle { addExact(cleanTitle, "") }
+        }
+
+        var searchAttempts: [Attempt] = []
+        func addSearch(_ params: [(String, String)], matchTitle: String, artist: String) {
+            searchAttempts.append(Attempt(params: params, matchTitle: matchTitle, artist: artist))
+        }
+        for v in LyricsService.queryVariants(title: rawTitle, artist: artistForSearch) {
             var p: [(String, String)] = [("track_name", v.title)]
             if !v.artist.isEmpty { p.append(("artist_name", v.artist)) }
-            attempts.append(Attempt(params: p, title: v.title, artist: v.artist))
+            let isSwapped = hasArtist && v.title.caseInsensitiveCompare(artist) == .orderedSame
+            addSearch(p, matchTitle: isSwapped ? v.title : rawTitle, artist: v.artist)
         }
-        // Pencarian bebas ("artis judul"), tetap diverifikasi judul + artis.
-        if hasArtist {
-            let simpleTitle = LyricsService.stripVersionTags(title)
-            attempts.append(Attempt(params: [("q", "\(artist) \(simpleTitle)")], title: simpleTitle, artist: artist))
-            // Fallback bila nama artis ternyata nama channel uploader YouTube (hanya lolos jika durasi sangat dekat).
-            if duration > 0 && !simpleTitle.isEmpty {
-                attempts.append(Attempt(params: [("track_name", simpleTitle)], title: simpleTitle, artist: ""))
-            }
+        if cleanTitle != rawTitle && !cleanTitle.isEmpty {
+            var p: [(String, String)] = [("track_name", cleanTitle)]
+            if !artistForSearch.isEmpty { p.append(("artist_name", artistForSearch)) }
+            addSearch(p, matchTitle: rawTitle, artist: artistForSearch)
+        }
+        if hasArtist && !simpleTitle.isEmpty {
+            addSearch([("q", "\(artist) \(simpleTitle)")], matchTitle: rawTitle, artist: artist)
         }
 
         var sawResponse = false
-        var fallbackPlain: LyricsResult?
+        var bestSynced: ScoredMatch?
+        var bestVerifiedPlain: ScoredMatch?
 
-        func next(_ i: Int) {
-            guard i < attempts.count else {
-                done(fallbackPlain, sawResponse)
+        func finish() {
+            if let synced = bestSynced {
+                done(synced.result, true)
                 return
             }
-            let a = attempts[i]
-            self.getJSON(self.makeURL("https://lrclib.net/api/search", a.params)) { json in
-                if let items = json as? [[String: Any]] {
-                    sawResponse = true
-                    if let synced = LyricsService.pickLines(items, title: a.title, artist: a.artist, duration: duration, allowPlain: false) {
-                        done(synced, true)
+            if let verifiedPlain = bestVerifiedPlain {
+                done(verifiedPlain.result, true)
+                return
+            }
+            // Fallback tanpa artis hanya jika tidak ada hasil terverifikasi, tanpa album terstruktur, dan durasi tersedia (toleransi ketat <= 3s).
+            if hasArtist && !isValidAlbum && duration > 0 && !simpleTitle.isEmpty {
+                self.getJSON(self.makeURL("https://lrclib.net/api/search", [("track_name", simpleTitle)])) { json, code in
+                    if code == 200 || code == 404 { sawResponse = true }
+                    if let items = json as? [[String: Any]],
+                       let hit = LyricsService.pickScored(items, title: rawTitle, artist: "", album: "", duration: duration, allowPlain: true) {
+                        done(hit.result, true)
                         return
                     }
-                    if fallbackPlain == nil {
-                        fallbackPlain = LyricsService.pickLines(items, title: a.title, artist: a.artist, duration: duration, allowPlain: true)
-                    }
-                    NSLog("[Lyrics] miss synced title=%@ artist=%@ dur=%.0f items=%d", a.title, a.artist, duration, items.count)
+                    done(nil, sawResponse)
                 }
-                next(i + 1)
+                return
+            }
+            done(nil, sawResponse)
+        }
+
+        func nextSearch(_ i: Int) {
+            guard i < searchAttempts.count else {
+                finish()
+                return
+            }
+            let a = searchAttempts[i]
+            self.getJSON(self.makeURL("https://lrclib.net/api/search", a.params)) { json, code in
+                if code == 200 || code == 404 { sawResponse = true }
+                if let items = json as? [[String: Any]] {
+                    if let hit = LyricsService.pickScored(items, title: a.matchTitle, artist: a.artist, album: albumParam, duration: duration, allowPlain: false) {
+                        if bestSynced == nil || hit.score < bestSynced!.score {
+                            bestSynced = hit
+                        }
+                        if hit.durationDiff <= 3.0 && hit.tagsMatch {
+                            done(hit.result, true)
+                            return
+                        }
+                    } else if let plainHit = LyricsService.pickScored(items, title: a.matchTitle, artist: a.artist, album: albumParam, duration: duration, allowPlain: true),
+                              !plainHit.result.isSynced {
+                        if bestVerifiedPlain == nil || plainHit.score < bestVerifiedPlain!.score {
+                            bestVerifiedPlain = plainHit
+                        }
+                    }
+                    NSLog("[Lyrics] miss synced title=%@ artist=%@ dur=%.0f items=%d", a.matchTitle, a.artist, duration, items.count)
+                }
+                nextSearch(i + 1)
             }
         }
-        next(0)
+
+        func nextExact(_ i: Int) {
+            guard i < exactAttempts.count else {
+                nextSearch(0)
+                return
+            }
+            self.getJSON(self.makeURL("https://lrclib.net/api/get", exactAttempts[i])) { json, code in
+                if code == 404 { sawResponse = true }
+                if code == 200, let entry = json as? [String: Any] {
+                    sawResponse = true
+                    if (entry["instrumental"] as? Bool) != true {
+                        if let synced = entry["syncedLyrics"] as? String, !synced.isEmpty {
+                            let parsed = LyricsService.parseLRC(synced)
+                            if !parsed.isEmpty {
+                                done(LyricsResult(lines: parsed, isSynced: true), true)
+                                return
+                            }
+                        }
+                        if bestVerifiedPlain == nil, let plain = entry["plainLyrics"] as? String, !plain.isEmpty {
+                            let parsed = LyricsService.parsePlain(plain)
+                            if !parsed.isEmpty {
+                                bestVerifiedPlain = ScoredMatch(result: LyricsResult(lines: parsed, isSynced: false),
+                                                                score: 0, durationDiff: 0, tagsMatch: true)
+                            }
+                        }
+                    }
+                }
+                nextExact(i + 1)
+            }
+        }
+
+        nextExact(0)
     }
     
     public static func parseLRC(_ lrc: String) -> [LyricLine] {
