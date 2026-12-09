@@ -130,12 +130,13 @@ public class MediaService {
     }
 
     private static func isEditionSuffix(_ s: String) -> Bool {
-        let pattern = #"(?i)^(?:(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|single\s+version|radio\s+edit|album\s+version|taylor'?s\s+version|explicit|clean|mono|stereo|acoustic(?:\s+version)?|live(?:\s+.*)?|demo|slowed.*|sped\s*up.*|speed\s*up.*|remix.*|instrumental|karaoke|intro|outro|interlude|p(?:ar)?t\.?\s*\d+.*|from\s+.*|ost\b.*)$"#
+        let pattern = #"(?i)^(?:(?:\d{4}\s+)?(?:digital\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:\d{4}\s+)?mix\b.*|single\s+version|radio\s+edit|album\s+version|taylor'?s\s+version|explicit|clean|mono|stereo|acoustic(?:\s+version)?|live(?:\s+.*)?|demo|slowed.*|sped\s*up.*|speed\s*up.*|remix.*|instrumental|karaoke|intro|outro|interlude|p(?:ar)?t\.?\s*\d+.*|from\s+.*|ost\b.*|extended.*|bonus.*|deluxe.*|(?:english|japanese|korean|spanish|indonesian|acoustic|piano|orchestral|short|full|original|naked)\s+ver(?:sion)?\.?.*|ver(?:sion)?\.?\s*$|tv\s+size.*|edit\b.*|unplugged.*|spotify\s+singles?.*|sessions?.*|stripped.*|reprise.*|chopped.*|mashup.*|medley.*|cover.*|soundtrack.*|theme.*)$"#
         return s.trimmingCharacters(in: .whitespacesAndNewlines).range(of: pattern, options: .regularExpression) != nil
     }
 
     public static func cleanArtistName(_ raw: String) -> String {
-        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var cleaned = original
         let garbageSuffixes = [" - Topic", "- Topic", "-Topic", " – Topic", " — Topic", " Topic"]
         for suffix in garbageSuffixes {
             if cleaned.hasSuffix(suffix) {
@@ -143,9 +144,18 @@ public class MediaService {
             }
         }
         
-        // Strip trailing channel tags like "Official", "Records", "VEVO"
-        cleaned = cleaned.replacingOccurrences(of: #"(?i)\s*(?:official|records|recordings|entertainment|media|channel|studios?|music)$"#, with: "", options: .regularExpression)
-        cleaned = cleaned.replacingOccurrences(of: #"(?i)vevo$"#, with: "", options: .regularExpression)
+        if cleaned.lowercased().hasSuffix("vevo"), cleaned.count > 4 {
+            let prefix = String(cleaned.dropLast(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prefix.isEmpty {
+                cleaned = prefix.replacingOccurrences(of: #"([a-z])([A-Z])"#, with: "$1 $2", options: .regularExpression)
+            }
+        }
+        
+        // Strip trailing channel tags like "Official", "Records", without stripping real band names ending in "Music"
+        let beforeTagStrip = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        cleaned = beforeTagStrip.replacingOccurrences(
+            of: #"(?i)\s+(?:official(?:\s+channel)?|records|recordings|entertainment|media|channel|studios?)$"#,
+            with: "", options: .regularExpression)
         
         let patterns = [
             " (Official Audio)", " (Official Video)", " (Official Music Video)", " (Lyric Video)", " (Audio)",
@@ -154,7 +164,11 @@ public class MediaService {
         for p in patterns {
             cleaned = cleaned.replacingOccurrences(of: p, with: "", options: .caseInsensitive)
         }
-        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.isEmpty || cleaned.lowercased() == "the" {
+            return beforeTagStrip.isEmpty ? original : beforeTagStrip
+        }
+        return cleaned
     }
 
     public static func isGenericArtistName(_ raw: String) -> Bool {
@@ -166,12 +180,21 @@ public class MediaService {
         return lower.isEmpty || generic.contains(lower)
     }
 
-    public static func splitArtistAndTitle(rawTitle: String, rawArtist: String) -> (artist: String, title: String) {
-        let preCleanedTitle = cleanVideoTitle(rawTitle)
+    public static func splitArtistAndTitle(rawTitle: String, rawArtist: String, album: String = "") -> (artist: String, title: String) {
         var artist = cleanArtistName(rawArtist)
-        var title = preCleanedTitle
-        
         let isGenericArtist = isGenericArtistName(artist)
+        let trimmedAlbum = album.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasStructuredAlbum = !trimmedAlbum.isEmpty && trimmedAlbum.lowercased() != "system audio"
+        let stripVideoOnly: (String) -> String = { s in
+            s.replacingOccurrences(
+                of: #"(?i)\s*[\(\[]\s*(?:official\s+(?:music\s+video|video|audio)|lyric(?:s)?\s+video)\s*[\)\]]"#,
+                with: "", options: .regularExpression
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let preCleanedTitle = (hasStructuredAlbum && !isGenericArtist)
+            ? stripVideoOnly(rawTitle)
+            : cleanVideoTitle(rawTitle)
+        var title = preCleanedTitle
         
         // Format 1: "Artist - Song Title"
         var found = false
@@ -180,7 +203,9 @@ public class MediaService {
                 let parts = preCleanedTitle.components(separatedBy: sep)
                 if parts.count >= 2 {
                     let aPart = cleanArtistName(cleanVideoTitle(parts[0]))
-                    let tPart = cleanVideoTitle(parts[1...].joined(separator: sep))
+                    let tPart = (hasStructuredAlbum && !isGenericArtist)
+                        ? stripVideoOnly(parts[1...].joined(separator: sep))
+                        : cleanVideoTitle(parts[1...].joined(separator: sep))
                     if !aPart.isEmpty && !tPart.isEmpty {
                         if !isGenericArtist && isEditionSuffix(tPart) {
                             // Jangan pecah judul resmi seperti "Love Story - Taylor's Version" saat artis sudah valid
@@ -191,9 +216,12 @@ public class MediaService {
                         } else if !isGenericArtist && TitleMatching.artistsMatch(tPart, artist) {
                             title = aPart
                             found = true
-                        } else {
+                        } else if !hasStructuredAlbum || isGenericArtist {
                             title = tPart
                             artist = aPart
+                            found = true
+                        } else {
+                            // Album terstruktur & artis valid: jangan timpa artis dengan bagian kiri tanda hubung
                             found = true
                         }
                         break
@@ -274,7 +302,7 @@ public class MediaService {
                                                    rate: rate, duration: duration)
                 
                 let artworkData = dict["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data
-                let (resolvedArtist, resolvedTitle) = MediaService.splitArtistAndTitle(rawTitle: rawTitle, rawArtist: rawArtist)
+                let (resolvedArtist, resolvedTitle) = MediaService.splitArtistAndTitle(rawTitle: rawTitle, rawArtist: rawArtist, album: album)
                 let isTransient = MediaService.isTransientSocialMedia(title: resolvedTitle, artist: resolvedArtist, duration: duration)
                 
                 if !resolvedTitle.isEmpty && resolvedTitle != "No Media Playing" {
@@ -342,7 +370,7 @@ public class MediaService {
         ignoreMissCache: Bool = false,
         completion: @escaping (Data?) -> Void
     ) {
-        let (cleanArt, clean) = MediaService.splitArtistAndTitle(rawTitle: title, rawArtist: artist)
+        let (cleanArt, clean) = MediaService.splitArtistAndTitle(rawTitle: title, rawArtist: artist, album: album)
         guard !clean.isEmpty && clean != "No Media Playing" else { completion(nil); return }
         let cacheKey = "\(clean.lowercased())_\(cleanArt.lowercased())_\(album.lowercased())"
         if let cached = self.artCached(cacheKey) { completion(cached); return }
