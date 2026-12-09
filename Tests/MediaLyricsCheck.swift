@@ -62,7 +62,10 @@ struct MediaLyricsCheck {
                "Plain fallback with tight duration match should succeed with isSynced == false")
 
         let plainRejectedWhenTooFar = LyricsService.pickLines(mockItems, title: "Glue Song", artist: "", duration: 180.0, allowPlain: true)
-        expect(plainRejectedWhenTooFar == nil, "Artist-less match must reject duration diff > 5s")
+        expect(plainRejectedWhenTooFar == nil, "Artist-less match must reject duration diff > 3s")
+
+        let plainRejectedAt4s = LyricsService.pickLines(mockItems, title: "Glue Song", artist: "", duration: 140.0, allowPlain: true)
+        expect(plainRejectedAt4s == nil, "Artist-less match must reject 4s duration diff (> 3s)")
 
         let syncedPreferredItems: [[String: Any]] = [
             [
@@ -79,8 +82,66 @@ struct MediaLyricsCheck {
             ]
         ]
         let syncedHit = LyricsService.pickLines(syncedPreferredItems, title: "Glue Song", artist: "beabadoobee", duration: 136.0, allowPlain: true)
-        expect(syncedHit != nil && syncedHit?.isSynced == true && syncedHit?.lines.first?.text == "I've never known someone like you",
+        expect(syncedHit != nil && syncedHit?.isSynced == true && syncedHit?.lines.first(where: { !$0.isInterlude })?.text == "I've never known someone like you",
                "Synced lyrics must take precedence over plain lyrics")
+
+        // 6. Artist matching prevents short-name false substring collisions while supporting collaborations
+        expect(!TitleMatching.artistsMatch("IU", "Stadium"), "IU must not match Stadium")
+        expect(!TitleMatching.artistsMatch("V", "Avril Lavigne"), "V must not match Avril Lavigne")
+        expect(!TitleMatching.artistsMatch("Sia", "Fantasia"), "Sia must not match Fantasia")
+        expect(!TitleMatching.artistsMatch("Ed", "Zedd"), "Ed must not match Zedd")
+        expect(TitleMatching.artistsMatch("V", "V, Park Hyo Shin"), "V must match collaboration list")
+        expect(TitleMatching.artistsMatch("IU (아이유)", "IU"), "IU (아이유) must match IU")
+        expect(TitleMatching.artistsMatch("TaylorSwift", "Taylor Swift"), "CamelCase handle must match spaced artist")
+        expect(TitleMatching.artistsMatch("ROSÉ & Bruno Mars", "Bruno Mars"), "Ampersand collaboration must match")
+        expect(TitleMatching.artistsMatch("Alan Walker x Imanbek", "Alan Walker"), "x collaboration must match")
+
+        // 7. Version tag extraction only inspects bracketed/dash tags, not real title words
+        expect(TitleMatching.versionTags("Creep (Acoustic)") == ["acoustic"], "Should extract acoustic tag")
+        expect(TitleMatching.versionTags("Creep [Live] - Remix") == ["live", "remix"], "Should extract live and remix tags")
+        expect(TitleMatching.versionTags("Song - Slowed + Reverb") == ["slowed"], "Should extract slowed tag")
+        expect(TitleMatching.versionTags("Live Forever").isEmpty, "Real title 'Live Forever' must have no version tags")
+        expect(TitleMatching.versionTags("Cover Me").isEmpty, "Real title 'Cover Me' must have no version tags")
+
+        // 8. MediaService artist sanitization and album-aware title splitting
+        expect(MediaService.cleanArtistName("TaylorSwiftVEVO") == "Taylor Swift",
+               "TaylorSwiftVEVO should become Taylor Swift, got: \(MediaService.cleanArtistName("TaylorSwiftVEVO"))")
+        expect(MediaService.cleanArtistName("Maverick City Music") == "Maverick City Music",
+               "Maverick City Music must not be stripped, got: \(MediaService.cleanArtistName("Maverick City Music"))")
+
+        let queenMix = MediaService.splitArtistAndTitle(rawTitle: "Bohemian Rhapsody - 2011 Mix", rawArtist: "Queen", album: "A Night At The Opera")
+        expect(queenMix.artist == "Queen" && queenMix.title == "Bohemian Rhapsody - 2011 Mix",
+               "Structured album must preserve Queen & 2011 Mix, got artist=\(queenMix.artist) title=\(queenMix.title)")
+
+        let creepAcoustic = MediaService.splitArtistAndTitle(rawTitle: "Creep (Acoustic)", rawArtist: "Radiohead", album: "My Iron Lung")
+        expect(creepAcoustic.artist == "Radiohead" && creepAcoustic.title == "Creep (Acoustic)",
+               "Structured album must preserve (Acoustic), got artist=\(creepAcoustic.artist) title=\(creepAcoustic.title)")
+
+        // 9. LyricsService.pickLines scoring: duration completeness, version tags, karaoke rejection, and album tie-breaking
+        let missingDurVsKnown: [[String: Any]] = [
+            ["trackName": "Yellow", "artistName": "Coldplay", "duration": 0.0, "syncedLyrics": "[00:01.00]Wrong zero duration"],
+            ["trackName": "Yellow", "artistName": "Coldplay", "duration": 267.0, "syncedLyrics": "[00:01.00]Look at the stars"]
+        ]
+        let pickedKnownDur = LyricsService.pickLines(missingDurVsKnown, title: "Yellow", artist: "Coldplay", duration: 268.0)
+        expect(pickedKnownDur?.lines.first?.text == "Look at the stars", "Known duration must beat missing duration 0")
+
+        let versionCandidates: [[String: Any]] = [
+            ["trackName": "Creep (Karaoke)", "artistName": "Radiohead", "duration": 238.0, "syncedLyrics": "[00:01.00]Karaoke"],
+            ["trackName": "Creep (Acoustic)", "artistName": "Radiohead", "duration": 238.5, "syncedLyrics": "[00:01.00]Acoustic"],
+            ["trackName": "Creep", "artistName": "Radiohead", "duration": 240.0, "syncedLyrics": "[00:01.00]Studio"]
+        ]
+        let pickedStudio = LyricsService.pickLines(versionCandidates, title: "Creep", artist: "Radiohead", duration: 238.0)
+        expect(pickedStudio?.lines.first?.text == "Studio", "Studio query must prefer Studio over closer-duration Acoustic and reject Karaoke")
+
+        let pickedAcoustic = LyricsService.pickLines(versionCandidates, title: "Creep (Acoustic)", artist: "Radiohead", duration: 239.0)
+        expect(pickedAcoustic?.lines.first?.text == "Acoustic", "Acoustic query must prefer Acoustic over Studio")
+
+        let albumTieCandidates: [[String: Any]] = [
+            ["trackName": "Track X", "artistName": "Artist Y", "albumName": "Wrong Album", "duration": 200.0, "syncedLyrics": "[00:01.00]Wrong album"],
+            ["trackName": "Track X", "artistName": "Artist Y", "albumName": "Right Album", "duration": 200.0, "syncedLyrics": "[00:01.00]Right album"]
+        ]
+        let pickedAlbum = LyricsService.pickLines(albumTieCandidates, title: "Track X", artist: "Artist Y", album: "Right Album", duration: 200.0)
+        expect(pickedAlbum?.lines.first?.text == "Right album", "Matching album must break equal-duration ties")
 
         print("✅ All Media & Lyrics checks passed!")
     }
