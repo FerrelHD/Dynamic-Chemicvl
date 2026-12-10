@@ -3,6 +3,7 @@ import Foundation
 public struct LyricsResult {
     public let lines: [LyricLine]
     public let isSynced: Bool
+    public var hasWordSync: Bool { isSynced && lines.contains(where: \.hasWordTiming) }
 
     public init(lines: [LyricLine], isSynced: Bool) {
         self.lines = lines
@@ -505,5 +506,142 @@ public class LyricsService {
             }
         }
         return LyricTimeline.normalize(lines.sorted { $0.timestamp < $1.timestamp })
+    }
+
+    // MARK: - LyricsPlus Word-Synced Parser & Guards
+
+    private static let nonStudioVersionTags: Set<String> = [
+        "slowed", "sped_up", "nightcore", "acoustic", "live", "remix", "cover",
+        "karaoke", "instrumental", "unplugged", "orchestral", "piano", "stripped",
+        "demo", "radio_edit", "extended", "tv_size"
+    ]
+
+    /// Skip word-sync lookup for tracks without a reliable artist or with tempo/arrangement edits.
+    static func shouldTryWordSync(title: String, artist: String) -> Bool {
+        let trimmedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedArtist.isEmpty, !MediaService.isGenericArtistName(trimmedArtist) else { return false }
+        return TitleMatching.versionTags(title).isDisjoint(with: nonStudioVersionTags)
+    }
+
+    private static func parseDurationSeconds(_ meta: [String: Any]) -> Double {
+        if let d = (meta["duration"] as? NSNumber)?.doubleValue, d > 0 {
+            return d > 3600 ? d / 1000.0 : d
+        }
+        if let raw = meta["totalDuration"] as? String {
+            let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":")
+            if parts.count == 2, let m = Double(parts[0]), let s = Double(parts[1]) {
+                return m * 60 + s
+            }
+            if parts.count == 3, let h = Double(parts[0]), let m = Double(parts[1]), let s = Double(parts[2]) {
+                return h * 3600 + m * 60 + s
+            }
+        }
+        return 0
+    }
+
+    static func parseLyricsPlus(_ json: [String: Any], expectedTitle: String, expectedArtist: String, expectedDuration: Double) -> LyricsResult? {
+        if let type = (json["type"] as? String)?.lowercased(), type == "line" { return nil }
+        guard let rawLines = json["lyrics"] as? [[String: Any]], !rawLines.isEmpty else { return nil }
+
+        if let meta = json["metadata"] as? [String: Any] {
+            let metaTitle = (meta["title"] as? String) ?? (meta["trackName"] as? String) ?? ""
+            if !metaTitle.isEmpty {
+                let wantCore = TitleMatching.core(expectedTitle)
+                if !wantCore.isEmpty && TitleMatching.core(metaTitle) != wantCore { return nil }
+                let wantTags = TitleMatching.versionTags(expectedTitle)
+                let metaTags = TitleMatching.versionTags(metaTitle)
+                if (metaTags.contains("karaoke") || metaTags.contains("instrumental"))
+                    && !wantTags.contains("karaoke") && !wantTags.contains("instrumental") {
+                    return nil
+                }
+            }
+            let metaArtist = (meta["artist"] as? String) ?? (meta["artistName"] as? String) ?? ""
+            if !metaArtist.isEmpty && !expectedArtist.isEmpty {
+                guard TitleMatching.artistsMatch(metaArtist, expectedArtist) else { return nil }
+            }
+            let metaDuration = parseDurationSeconds(meta)
+            if metaDuration > 0 && expectedDuration > 0 {
+                guard abs(metaDuration - expectedDuration) <= 15.0 else { return nil }
+            }
+        }
+
+        var timedEntries: [(line: LyricLine, end: Double)] = []
+        for entry in rawLines {
+            let element = entry["element"] as? [String: Any]
+            if (element?["isBackground"] as? Bool) == true || (entry["isBackground"] as? Bool) == true {
+                continue
+            }
+
+            let rawTime = (entry["time"] as? NSNumber)?.doubleValue
+            let lineStart = max(0, (rawTime ?? 0) / 1000.0)
+            let rawLineDur = (entry["duration"] as? NSNumber)?.doubleValue ?? 0
+            let lineDur = rawLineDur > 0 ? rawLineDur / 1000.0 : 0
+
+            let syllabus = entry["syllabus"] as? [[String: Any]] ?? []
+            var hadBackgroundTokens = false
+            var rawTokens: [(text: String, start: Double, dur: Double)] = []
+            for token in syllabus {
+                if (token["isBackground"] as? Bool) == true {
+                    hadBackgroundTokens = true
+                    continue
+                }
+                guard let tokenText = token["text"] as? String, !tokenText.isEmpty else { continue }
+                let tokenTime = (token["time"] as? NSNumber)?.doubleValue
+                let start = max(0, (tokenTime ?? rawTime ?? 0) / 1000.0)
+                let rawDur = (token["duration"] as? NSNumber)?.doubleValue ?? 0
+                rawTokens.append((text: tokenText, start: start, dur: rawDur > 0 ? rawDur / 1000.0 : 0))
+            }
+
+            var words: [LyricWord] = []
+            words.reserveCapacity(rawTokens.count)
+            for (idx, tok) in rawTokens.enumerated() {
+                let end: Double
+                if tok.dur > 0 {
+                    end = tok.start + tok.dur
+                } else if idx + 1 < rawTokens.count {
+                    end = max(tok.start, rawTokens[idx + 1].start)
+                } else if lineDur > 0 {
+                    end = max(tok.start, lineStart + lineDur)
+                } else {
+                    end = tok.start + 0.35
+                }
+                words.append(LyricWord(start: tok.start, end: max(tok.start, end), text: tok.text))
+            }
+
+            let effectiveStart: Double
+            if rawTime != nil {
+                effectiveStart = lineStart
+            } else if let firstWord = words.first {
+                effectiveStart = firstWord.start
+            } else {
+                continue
+            }
+
+            let joinedWords = words.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawText = (entry["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let lineText = (hadBackgroundTokens && !joinedWords.isEmpty) ? joinedWords : (!rawText.isEmpty ? rawText : joinedWords)
+            guard !lineText.isEmpty else { continue }
+
+            let lineEnd = lineDur > 0 ? (effectiveStart + lineDur) : (words.last?.end ?? effectiveStart)
+            timedEntries.append((line: LyricLine(timestamp: effectiveStart, text: lineText, words: words),
+                                 end: max(effectiveStart, lineEnd)))
+        }
+
+        guard !timedEntries.isEmpty else { return nil }
+        timedEntries.sort { $0.line.timestamp < $1.line.timestamp }
+
+        var withInterludes: [LyricLine] = []
+        var prevEnd: Double?
+        for item in timedEntries {
+            if let pe = prevEnd, item.line.timestamp - pe >= LyricTimeline.minInterlude {
+                withInterludes.append(LyricLine(timestamp: pe, text: ""))
+            }
+            withInterludes.append(item.line)
+            prevEnd = max(prevEnd ?? 0, item.end)
+        }
+
+        let normalized = LyricTimeline.normalize(withInterludes)
+        let result = LyricsResult(lines: normalized, isSynced: true)
+        return result.hasWordSync ? result : nil
     }
 }
