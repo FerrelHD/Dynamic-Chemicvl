@@ -2434,80 +2434,81 @@ public struct DynamicIslandView: View {
     
     // MARK: - Apple Music Mini Player Scrubber Bar (Thumbless, Thick Capsule with Spring Expansion)
     private func scrubberBarView() -> some View {
-        let displayProgress = localScrubProgress // only read while scrubbing; the bar itself uses livePlaybackFraction
-        let maxDur = (state.totalDurationSeconds.isFinite && !state.totalDurationSeconds.isNaN && state.totalDurationSeconds > 0) ? state.totalDurationSeconds : 180.0
+        let validDuration = (state.totalDurationSeconds.isFinite && !state.totalDurationSeconds.isNaN && state.totalDurationSeconds > 0)
+            ? state.totalDurationSeconds
+            : 0
         let displayCurrentTime: String = {
-            if isScrubbingAudio {
-                let currentSecs = displayProgress * maxDur
-                return state.formatTime(state.safeSeconds(currentSecs))
-            } else {
-                return state.currentTime
+            if isScrubbingAudio && validDuration > 0 {
+                return state.formatTime(state.safeSeconds(localScrubProgress * validDuration))
             }
+            return state.currentTime
         }()
         let displayRemainingTime: String = {
-            if isScrubbingAudio {
-                let remSecs = max(0, maxDur - (displayProgress * maxDur))
+            if isScrubbingAudio && validDuration > 0 {
+                let remSecs = max(0, validDuration - (localScrubProgress * validDuration))
                 return "-\(state.formatTime(state.safeSeconds(remSecs)))"
-            } else {
-                return state.remainingTime
             }
+            return state.remainingTime
         }()
-        
+
         return HStack(spacing: 8) {
             Text(displayCurrentTime)
                 .font(.system(size: 11.5, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .foregroundColor(.white.opacity(0.65))
                 .frame(minWidth: 34, alignment: .leading)
-            
-            // ponytail: ~30 fps redraw only while playing; labels still follow the 0.2s ticker.
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.isPlaying || isScrubbingAudio)) { timeline in
+
+            // Keep GeometryReader and drag gesture outside TimelineView so 30fps ticks don't re-bind gestures.
             GeometryReader { geo in
                 let barWidth = geo.size.width
-                let liveProgress = isScrubbingAudio ? localScrubProgress : state.livePlaybackFraction(at: timeline.date)
-                let currentWidth = barWidth * CGFloat(liveProgress)
-                
-                ZStack(alignment: .leading) {
-                    // Track background (20% white opacity)
-                    Capsule()
-                        .fill(Color.white.opacity(0.20))
-                    
-                    // Progress fill (70% white opacity, clipped to track)
-                    Capsule()
-                        .fill(Color.white.opacity(0.70))
-                        .frame(width: max(0, currentWidth))
+
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.isPlaying || isScrubbingAudio)) { timeline in
+                    let liveProgress = isScrubbingAudio ? localScrubProgress : state.livePlaybackFraction(at: timeline.date)
+                    let currentWidth = barWidth > 0 ? barWidth * CGFloat(liveProgress) : 0
+
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.20))
+
+                        Capsule()
+                            .fill(Color.white.opacity(0.70))
+                            .frame(width: max(0, currentWidth))
+                            .animation(nil, value: state.isPlaying)
+                            .animation(nil, value: isScrubbingAudio)
+                    }
+                    .clipShape(Capsule())
+                    .frame(height: isScrubbingAudio ? 9.5 : 5.5)
+                    .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isScrubbingAudio)
+                    .frame(maxHeight: .infinity, alignment: .center)
                 }
-                .clipShape(Capsule())
-                .frame(height: isScrubbingAudio ? 9.5 : 5.5)
-                .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isScrubbingAudio)
-                .frame(maxHeight: .infinity, alignment: .center)
                 .contentShape(Rectangle())
-                .gesture(
+                .highPriorityGesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { gesture in
+                            guard barWidth > 0, validDuration > 0 else { return }
+                            let locationX = max(0, min(barWidth, gesture.location.x))
+                            localScrubProgress = max(0.0, min(1.0, Double(locationX / barWidth)))
                             if !isScrubbingAudio {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
-                                    isScrubbingAudio = true
-                                }
+                                isScrubbingAudio = true
+                            }
+                        }
+                        .onEnded { gesture in
+                            guard barWidth > 0, validDuration > 0 else {
+                                isScrubbingAudio = false
+                                return
                             }
                             let locationX = max(0, min(barWidth, gesture.location.x))
                             let pct = max(0.0, min(1.0, Double(locationX / barWidth)))
                             localScrubProgress = pct
-                        }
-                        .onEnded { gesture in
-                            let locationX = max(0, min(barWidth, gesture.location.x))
-                            let pct = max(0.0, min(1.0, Double(locationX / barWidth)))
-                            let seekSeconds = pct * maxDur
-                            state.seekTo(seekSeconds)
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
-                                isScrubbingAudio = false
-                            }
+                            state.seekTo(pct * validDuration)
+                            isScrubbingAudio = false
                         }
                 )
             }
-            }
             .frame(height: 24)
-            
+            .onDisappear { isScrubbingAudio = false }
+            .onChange(of: state.currentTrackToken) { _ in isScrubbingAudio = false }
+
             Text(displayRemainingTime)
                 .font(.system(size: 11.5, weight: .medium, design: .rounded))
                 .monospacedDigit()
