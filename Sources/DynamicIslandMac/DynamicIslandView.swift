@@ -2348,7 +2348,7 @@ public struct DynamicIslandView: View {
                 if line.isInterlude {
                     lyricInterlude(idx: idx, isCurrent: isCurrent)
                 } else {
-                    lyricText(line.text, idx: idx, isCurrent: isCurrent)
+                    lyricText(line, idx: idx, isCurrent: isCurrent)
                 }
             }
             .padding(.trailing, 22)
@@ -2362,34 +2362,48 @@ public struct DynamicIslandView: View {
         .buttonStyle(.plain)
     }
 
-    private func lyricProgress(idx: Int, at date: Date) -> Double {
-        LyricTimeline.progress(of: idx, in: state.lyricsLines,
-                               at: state.livePosition(at: date) + state.lyricSyncLeadSeconds)
+    private func lyricPosition(at date: Date) -> Double {
+        state.livePosition(at: date) + state.lyricSyncLeadSeconds
     }
 
-    @ViewBuilder
-    private func lyricText(_ text: String, idx: Int, isCurrent: Bool) -> some View {
-        let base = Text(text)
+    private func lyricProgress(idx: Int, at date: Date) -> Double {
+        LyricTimeline.progress(of: idx, in: state.lyricsLines, at: lyricPosition(at: date))
+    }
+
+    private func styledLyricText(_ text: Text) -> some View {
+        text
             .font(.system(size: 15, weight: .bold, design: .rounded))
             .multilineTextAlignment(.leading)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func lyricText(_ line: LyricLine, idx: Int, isCurrent: Bool) -> some View {
         if isCurrent {
-            // Active line fills left-to-right over its duration (LRC is line-timed, so this approximates karaoke).
+            // Sequential character sweep via AttributedString so line 1 completes before line 2 lights up.
             TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.isPlaying)) { tl in
-                let p = CGFloat(lyricProgress(idx: idx, at: tl.date))
-                base.foregroundColor(.white.opacity(0.55))
-                    .overlay(
-                        base.foregroundColor(.white)
-                            .mask(LinearGradient(stops: [
-                                .init(color: .white, location: p),
-                                .init(color: .clear, location: min(1, p + 0.12)),
-                            ], startPoint: .leading, endPoint: .trailing))
-                    )
+                let runs = LyricTimeline.fillRuns(of: idx, in: state.lyricsLines, at: lyricPosition(at: tl.date))
+                styledLyricText(Text(lyricAttributedText(runs: runs, fallback: line.text)))
             }
         } else {
-            base.foregroundColor(.white)
+            styledLyricText(Text(line.text)).foregroundColor(.white)
         }
+    }
+
+    private func lyricAttributedText(runs: [LyricFillRun], fallback: String) -> AttributedString {
+        guard !runs.isEmpty else {
+            var attr = AttributedString(fallback)
+            attr.swiftUI.foregroundColor = Color.white.opacity(0.55)
+            return attr
+        }
+        var out = AttributedString()
+        for run in runs {
+            var part = AttributedString(run.text)
+            part.swiftUI.foregroundColor = Color.white.opacity(0.55 + 0.45 * run.fill)
+            out.append(part)
+        }
+        return out
     }
 
     @ViewBuilder
