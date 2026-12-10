@@ -35,6 +35,8 @@ struct PlaybackSyncCheck {
         expect(abs(PlaybackSync.extrapolate(elapsed: 3.11, timestampAge: 100, rate: 1, duration: 94.51) - 8.60) < 0.01, "wraps looping media")
         expect(PlaybackSync.extrapolate(elapsed: 3.11, timestampAge: 100, rate: 0, duration: 94.51) == 3.11, "paused keeps raw elapsed")
         expect(PlaybackSync.extrapolate(elapsed: 3.11, timestampAge: nil, rate: 1, duration: 94.51) == 3.11, "no timestamp keeps raw elapsed")
+        expect(PlaybackSync.position(anchor: 42, anchorTime: t0, now: t0.addingTimeInterval(-5), isPlaying: true, duration: 100) == 42,
+               "stale clock before anchorTime must not pull position backward")
         print("PlaybackSyncCheck OK")
     }
 }
