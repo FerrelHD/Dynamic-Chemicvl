@@ -531,7 +531,7 @@ public class DynamicIslandPanel: NSPanel {
             
             // In expanded mode: manage exit timer and dynamic ignoresMouseEvents
             if state.mode == .expanded {
-                self?.ignoresMouseEvents = !isInsideNotch
+                self?.ignoresMouseEvents = !isInsideNotch && (NSEvent.pressedMouseButtons == 0)
                 self?.hideDebounceTimer?.invalidate()
                 self?.hideDebounceTimer = nil
                 
