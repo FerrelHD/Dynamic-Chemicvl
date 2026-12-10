@@ -143,6 +143,110 @@ struct MediaLyricsCheck {
         let pickedAlbum = LyricsService.pickLines(albumTieCandidates, title: "Track X", artist: "Artist Y", album: "Right Album", duration: 200.0)
         expect(pickedAlbum?.lines.first?.text == "Right album", "Matching album must break equal-duration ties")
 
+        // 10. LyricsService.shouldTryWordSync guards
+        expect(LyricsService.shouldTryWordSync(title: "Yellow", artist: "Coldplay"),
+               "Normal studio track should try word-sync")
+        expect(!LyricsService.shouldTryWordSync(title: "Lowkey (Slowed + Reverb)", artist: "NIKI"),
+               "Slowed + Reverb must skip word-sync")
+        expect(!LyricsService.shouldTryWordSync(title: "Creep (Acoustic)", artist: "Radiohead"),
+               "Acoustic version must skip word-sync")
+        expect(!LyricsService.shouldTryWordSync(title: "Song (Live)", artist: "Artist"),
+               "Live version must skip word-sync")
+        expect(!LyricsService.shouldTryWordSync(title: "Song [Cover]", artist: "Artist"),
+               "Cover version must skip word-sync")
+        expect(!LyricsService.shouldTryWordSync(title: "Yellow", artist: ""),
+               "Empty artist must skip word-sync")
+        expect(!LyricsService.shouldTryWordSync(title: "Yellow", artist: "YouTube Music"),
+               "Generic artist must skip word-sync")
+
+        // 11. LyricsService.parseLyricsPlus: valid word-sync, inferred durations, interludes, filtering, and rejections
+        let lyricsPlusValid: [String: Any] = [
+            "type": "Word",
+            "metadata": [
+                "title": "Yellow",
+                "artist": "Coldplay",
+                "totalDuration": "4:26.773"
+            ],
+            "lyrics": [
+                [
+                    "time": 1000,
+                    "duration": 1000,
+                    "text": "Look at",
+                    "syllabus": [
+                        ["time": 1000, "duration": 400, "text": "Look "],
+                        ["time": 1400, "text": "at"] // missing duration -> infer from line end (2.0s)
+                    ]
+                ],
+                [
+                    "time": 6000, // gap 4.0s after 2.0s -> should insert interlude at 2.0s
+                    "duration": 2000,
+                    "text": "Shine (yeah)",
+                    "syllabus": [
+                        ["time": 6000, "text": "Shine "], // infer from next word (6.5s)
+                        ["time": 6500, "duration": 500, "text": "now"],
+                        ["time": 7000, "duration": 400, "text": "(yeah)", "isBackground": true]
+                    ]
+                ],
+                [
+                    "time": 8500,
+                    "duration": 1000,
+                    "text": "Hidden backing",
+                    "element": ["isBackground": true],
+                    "syllabus": [
+                        ["time": 8500, "duration": 500, "text": "Hidden "]
+                    ]
+                ]
+            ]
+        ]
+        let parsedLP = LyricsService.parseLyricsPlus(lyricsPlusValid, expectedTitle: "Yellow", expectedArtist: "Coldplay", expectedDuration: 267.0)
+        expect(parsedLP != nil && parsedLP?.isSynced == true && parsedLP?.hasWordSync == true,
+               "Valid LyricsPlus Word payload must parse with hasWordSync == true")
+        if let lpLines = parsedLP?.lines {
+            // Expected: Look at @ 1.0, interlude @ 2.0, Shine now @ 6.0 (no intro interlude since 1.0 < 3.0)
+            expect(lpLines.count == 3 && !lpLines[0].isInterlude && lpLines[1].isInterlude && !lpLines[2].isInterlude,
+                   "Expected [line, interlude, line], got \(lpLines.map { $0.isInterlude ? "•" : $0.text })")
+            expect(lpLines[0].words.count == 2 && lpLines[0].words[0].text == "Look " && abs(lpLines[0].words[0].end - 1.4) < 0.001,
+                   "Word spacing and ms->s conversion must be preserved")
+            expect(abs(lpLines[0].words[1].end - 2.0) < 0.001,
+                   "Last syllabus missing duration must infer line end 2.0, got \(lpLines[0].words[1].end)")
+            expect(abs(lpLines[2].words[0].end - 6.5) < 0.001,
+                   "Syllabus missing duration must infer next syllabus start 6.5, got \(lpLines[2].words[0].end)")
+            expect(lpLines[2].text == "Shine now" && lpLines[2].words.count == 2,
+                   "Background syllabus tokens must be excluded from both words and line text, got '\(lpLines[2].text)'")
+        }
+
+        let lyricsPlusLineOnly: [String: Any] = [
+            "type": "Line",
+            "metadata": ["title": "Yellow", "artist": "Coldplay", "totalDuration": "4:26.773"],
+            "lyrics": [["time": 1000, "duration": 1000, "text": "Look at the stars"]]
+        ]
+        expect(LyricsService.parseLyricsPlus(lyricsPlusLineOnly, expectedTitle: "Yellow", expectedArtist: "Coldplay", expectedDuration: 267.0) == nil,
+               "Line-only LyricsPlus payload must return nil so lookup falls back to LRCLIB")
+
+        let lyricsPlusWrongTitle: [String: Any] = [
+            "type": "Word",
+            "metadata": ["title": "Fix You", "artist": "Coldplay", "totalDuration": "4:26.773"],
+            "lyrics": [["time": 1000, "duration": 1000, "text": "When", "syllabus": [["time": 1000, "duration": 500, "text": "When"]]]]
+        ]
+        expect(LyricsService.parseLyricsPlus(lyricsPlusWrongTitle, expectedTitle: "Yellow", expectedArtist: "Coldplay", expectedDuration: 267.0) == nil,
+               "Mismatched metadata title must be rejected")
+
+        let lyricsPlusWrongArtist: [String: Any] = [
+            "type": "Word",
+            "metadata": ["title": "Yellow", "artist": "Other Artist", "totalDuration": "4:26.773"],
+            "lyrics": [["time": 1000, "duration": 1000, "text": "Look", "syllabus": [["time": 1000, "duration": 500, "text": "Look"]]]]
+        ]
+        expect(LyricsService.parseLyricsPlus(lyricsPlusWrongArtist, expectedTitle: "Yellow", expectedArtist: "Coldplay", expectedDuration: 267.0) == nil,
+               "Mismatched metadata artist must be rejected")
+
+        let lyricsPlusWrongDuration: [String: Any] = [
+            "type": "Word",
+            "metadata": ["title": "Yellow", "artist": "Coldplay", "totalDuration": "3:00.000"],
+            "lyrics": [["time": 1000, "duration": 1000, "text": "Look", "syllabus": [["time": 1000, "duration": 500, "text": "Look"]]]]
+        ]
+        expect(LyricsService.parseLyricsPlus(lyricsPlusWrongDuration, expectedTitle: "Yellow", expectedArtist: "Coldplay", expectedDuration: 267.0) == nil,
+               "Duration mismatch > 15s must be rejected")
+
         print("✅ All Media & Lyrics checks passed!")
     }
 }
