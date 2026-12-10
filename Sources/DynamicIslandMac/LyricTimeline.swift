@@ -30,6 +30,17 @@ public struct LyricLine: Identifiable, Equatable {
     public var hasWordTiming: Bool { !words.isEmpty }
 }
 
+/// A contiguous slice of a lyric line with its sweep fill level (0 = unsung, 1 = sung).
+public struct LyricFillRun: Equatable {
+    public let text: String
+    public let fill: Double
+
+    public init(text: String, fill: Double) {
+        self.text = text
+        self.fill = fill
+    }
+}
+
 // MARK: - Lyric timing helpers (pure, Foundation-only so Tests/LyricTimelineCheck.swift compiles it alone)
 public enum LyricTimeline {
     /// Breaks shorter than this aren't worth a dots row.
@@ -66,5 +77,84 @@ public enum LyricTimeline {
     public static func wordProgress(_ word: LyricWord, at position: Double) -> Double {
         guard word.end > word.start else { return position >= word.start ? 1 : 0 }
         return max(0, min(1, (position - word.start) / (word.end - word.start)))
+    }
+
+    /// Splits `text` into coalesced character-sweep runs so wrapped lines fill sequentially.
+    public static func sweepRuns(for text: String, progress: Double, edgeChars: Double = 4.0) -> [LyricFillRun] {
+        guard !text.isEmpty else { return [] }
+        let p = max(0, min(1, progress))
+        if p <= 0 { return [LyricFillRun(text: text, fill: 0)] }
+        if p >= 1 { return [LyricFillRun(text: text, fill: 1)] }
+
+        let chars = Array(text)
+        let edge = min(max(1.0, edgeChars), Double(chars.count))
+        let head = p * (Double(chars.count) - 1.0 + edge)
+
+        var runs: [LyricFillRun] = []
+        var buffer = ""
+        var currentFill: Double?
+        for (i, ch) in chars.enumerated() {
+            let f = max(0, min(1, (head - Double(i)) / edge))
+            if currentFill == f {
+                buffer.append(ch)
+            } else {
+                if let prevFill = currentFill { runs.append(LyricFillRun(text: buffer, fill: prevFill)) }
+                buffer = String(ch)
+                currentFill = f
+            }
+        }
+        if let lastFill = currentFill, !buffer.isEmpty {
+            runs.append(LyricFillRun(text: buffer, fill: lastFill))
+        }
+        return runs
+    }
+
+    /// Generates sweep runs for line `idx`, using word-level timings when they match `line.text`.
+    public static func fillRuns(of idx: Int, in lines: [LyricLine], at position: Double, fallbackLength: Double = 4) -> [LyricFillRun] {
+        guard lines.indices.contains(idx), !lines[idx].text.isEmpty else { return [] }
+        let line = lines[idx]
+
+        if line.hasWordTiming {
+            let isOuterSpace: (Character) -> Bool = {
+                $0.unicodeScalars.allSatisfy(CharacterSet.whitespacesAndNewlines.contains)
+            }
+            var pieces: [(text: String, word: LyricWord)] = []
+            var trimmedLeading = false
+            for w in line.words {
+                var s = w.text
+                if !trimmedLeading {
+                    s = String(s.drop(while: isOuterSpace))
+                    if s.isEmpty { continue }
+                    trimmedLeading = true
+                }
+                pieces.append((s, w))
+            }
+            while let last = pieces.last {
+                let trimmed = String(last.text.reversed().drop(while: isOuterSpace).reversed())
+                if trimmed.isEmpty {
+                    pieces.removeLast()
+                } else {
+                    pieces[pieces.count - 1].text = trimmed
+                    break
+                }
+            }
+
+            if !pieces.isEmpty && pieces.map(\.text).joined() == line.text {
+                var out: [LyricFillRun] = []
+                for (pieceText, word) in pieces {
+                    let wp = wordProgress(word, at: position)
+                    for run in sweepRuns(for: pieceText, progress: wp, edgeChars: 3.0) {
+                        if let last = out.last, last.fill == run.fill {
+                            out[out.count - 1] = LyricFillRun(text: last.text + run.text, fill: last.fill)
+                        } else {
+                            out.append(run)
+                        }
+                    }
+                }
+                return out
+            }
+        }
+
+        return sweepRuns(for: line.text, progress: progress(of: idx, in: lines, at: position, fallbackLength: fallbackLength))
     }
 }
