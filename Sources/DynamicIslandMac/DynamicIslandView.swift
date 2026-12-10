@@ -254,8 +254,6 @@ public struct DynamicIslandView: View {
     @State private var isGenieClearingClipboard = false
     @State private var isClearClipboardButtonPulsing = false
     @State private var isTrashLidOpenClipboard = false
-    @State private var isScrubbingAudio = false
-    @State private var localScrubProgress: Double = 0.0
     @State private var airPodsSpinAngle: Double = 0.0
     @State private var hoveredTrashId: UUID? = nil
     @State private var hoveredClipIndex: Int? = nil
@@ -1987,7 +1985,7 @@ public struct DynamicIslandView: View {
             .padding(.top, 2)
             
             // Row 2: Interactive Scrubber Bar with Knob & Realtime Seeking
-            scrubberBarView()
+            MusicScrubberView(state: state)
             
             // Row 3: Symmetrical Playback Controls (AirPlay Left, Playback Center, Lyrics Right)
             HStack {
@@ -2100,7 +2098,7 @@ public struct DynamicIslandView: View {
                 }
                 
                 // Mini Scrubber Bar
-                scrubberBarView()
+                MusicScrubberView(state: state)
                 
                 // Symmetrical Controls (AirPlay Left, Playback Center, Lyrics Right - Opsi B)
                 HStack {
@@ -2430,92 +2428,6 @@ public struct DynamicIslandView: View {
             }
         }
         .padding(.vertical, 6)
-    }
-    
-    // MARK: - Apple Music Mini Player Scrubber Bar (Thumbless, Thick Capsule with Spring Expansion)
-    private func scrubberBarView() -> some View {
-        let validDuration = (state.totalDurationSeconds.isFinite && !state.totalDurationSeconds.isNaN && state.totalDurationSeconds > 0)
-            ? state.totalDurationSeconds
-            : 0
-        let displayCurrentTime: String = {
-            if isScrubbingAudio && validDuration > 0 {
-                return state.formatTime(state.safeSeconds(localScrubProgress * validDuration))
-            }
-            return state.currentTime
-        }()
-        let displayRemainingTime: String = {
-            if isScrubbingAudio && validDuration > 0 {
-                let remSecs = max(0, validDuration - (localScrubProgress * validDuration))
-                return "-\(state.formatTime(state.safeSeconds(remSecs)))"
-            }
-            return state.remainingTime
-        }()
-
-        return HStack(spacing: 8) {
-            Text(displayCurrentTime)
-                .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                .monospacedDigit()
-                .foregroundColor(.white.opacity(0.65))
-                .frame(minWidth: 34, alignment: .leading)
-
-            // Keep GeometryReader and drag gesture outside TimelineView so 30fps ticks don't re-bind gestures.
-            GeometryReader { geo in
-                let barWidth = geo.size.width
-
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.isPlaying || isScrubbingAudio)) { timeline in
-                    let liveProgress = isScrubbingAudio ? localScrubProgress : state.livePlaybackFraction(at: timeline.date)
-                    let currentWidth = barWidth > 0 ? barWidth * CGFloat(liveProgress) : 0
-
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.white.opacity(0.20))
-
-                        Capsule()
-                            .fill(Color.white.opacity(0.70))
-                            .frame(width: max(0, currentWidth))
-                            .animation(nil, value: state.isPlaying)
-                            .animation(nil, value: isScrubbingAudio)
-                    }
-                    .clipShape(Capsule())
-                    .frame(height: isScrubbingAudio ? 9.5 : 5.5)
-                    .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isScrubbingAudio)
-                    .frame(maxHeight: .infinity, alignment: .center)
-                }
-                .contentShape(Rectangle())
-                .highPriorityGesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { gesture in
-                            guard barWidth > 0, validDuration > 0 else { return }
-                            let locationX = max(0, min(barWidth, gesture.location.x))
-                            localScrubProgress = max(0.0, min(1.0, Double(locationX / barWidth)))
-                            if !isScrubbingAudio {
-                                isScrubbingAudio = true
-                            }
-                        }
-                        .onEnded { gesture in
-                            guard barWidth > 0, validDuration > 0 else {
-                                isScrubbingAudio = false
-                                return
-                            }
-                            let locationX = max(0, min(barWidth, gesture.location.x))
-                            let pct = max(0.0, min(1.0, Double(locationX / barWidth)))
-                            localScrubProgress = pct
-                            state.seekTo(pct * validDuration)
-                            isScrubbingAudio = false
-                        }
-                )
-            }
-            .frame(height: 24)
-            .onDisappear { isScrubbingAudio = false }
-            .onChange(of: state.currentTrackToken) { _ in isScrubbingAudio = false }
-
-            Text(displayRemainingTime)
-                .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                .monospacedDigit()
-                .foregroundColor(.white.opacity(0.65))
-                .frame(minWidth: 38, alignment: .trailing)
-        }
-        .padding(.horizontal, 4)
     }
     
     // MARK: - Tab: Dedicated Timer (Horizontal Ruler Dial, OLED True Black)
@@ -4371,5 +4283,238 @@ private struct LyricRowHeightsKey: PreferenceKey {
     static var defaultValue: [Int: CGFloat] = [:]
     static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
         value.merge(nextValue(), uniquingKeysWith: { $1 })
+    }
+}
+
+// MARK: - Isolated Native AppKit Scrubber Bar
+private struct MusicScrubberView: View {
+    @ObservedObject var state: IslandState
+    @State private var isScrubbing = false
+    @State private var scrubFraction: Double = 0
+
+    private var validDuration: Double {
+        let d = state.totalDurationSeconds
+        return (d.isFinite && !d.isNaN && d > 0) ? d : 0
+    }
+
+    var body: some View {
+        let displayCurrentTime: String = {
+            if isScrubbing && validDuration > 0 {
+                return state.formatTime(state.safeSeconds(scrubFraction * validDuration))
+            }
+            return state.currentTime
+        }()
+        let displayRemainingTime: String = {
+            if isScrubbing && validDuration > 0 {
+                let remSecs = max(0, validDuration - (scrubFraction * validDuration))
+                return "-\(state.formatTime(state.safeSeconds(remSecs)))"
+            }
+            return state.remainingTime
+        }()
+
+        HStack(spacing: 8) {
+            Text(displayCurrentTime)
+                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(.white.opacity(0.65))
+                .frame(minWidth: 34, alignment: .leading)
+
+            ScrubberTrackView(
+                isPlaying: state.isPlaying,
+                duration: validDuration,
+                trackToken: state.currentTrackToken,
+                fractionProvider: { state.livePlaybackFraction(at: Date()) },
+                onScrubChanged: { pct in
+                    scrubFraction = pct
+                    if !isScrubbing { isScrubbing = true }
+                },
+                onScrubEnded: { pct in
+                    scrubFraction = pct
+                    if validDuration > 0 {
+                        state.seekTo(pct * validDuration)
+                    }
+                    isScrubbing = false
+                },
+                onScrubCancelled: {
+                    isScrubbing = false
+                }
+            )
+            .frame(height: 24)
+
+            Text(displayRemainingTime)
+                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(.white.opacity(0.65))
+                .frame(minWidth: 38, alignment: .trailing)
+        }
+        .padding(.horizontal, 4)
+        .onDisappear { isScrubbing = false }
+        .onChange(of: state.currentTrackToken) { _ in isScrubbing = false }
+    }
+}
+
+private struct ScrubberTrackView: NSViewRepresentable {
+    let isPlaying: Bool
+    let duration: Double
+    let trackToken: String
+    let fractionProvider: () -> Double
+    let onScrubChanged: (Double) -> Void
+    let onScrubEnded: (Double) -> Void
+    let onScrubCancelled: () -> Void
+
+    func makeNSView(context: Context) -> ScrubberTrackNSView {
+        ScrubberTrackNSView()
+    }
+
+    func updateNSView(_ nsView: ScrubberTrackNSView, context: Context) {
+        nsView.isPlaying = isPlaying
+        nsView.duration = duration
+        nsView.fractionProvider = fractionProvider
+        nsView.onScrubChanged = onScrubChanged
+        nsView.onScrubEnded = onScrubEnded
+        nsView.onScrubCancelled = onScrubCancelled
+        nsView.handleTrackChange(trackToken)
+        nsView.syncTimer()
+        if !nsView.isScrubbing {
+            nsView.needsDisplay = true
+        }
+    }
+}
+
+private final class ScrubberTrackNSView: NSView {
+    override var isOpaque: Bool { false }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    var isPlaying = false
+    var duration: Double = 0
+    private var lastTrackToken = ""
+    private(set) var isScrubbing = false
+    private var scrubFraction: Double = 0
+    private var barHeight: CGFloat = 5.5
+    private var tickTimer: Timer?
+
+    var fractionProvider: (() -> Double)?
+    var onScrubChanged: ((Double) -> Void)?
+    var onScrubEnded: ((Double) -> Void)?
+    var onScrubCancelled: (() -> Void)?
+
+    func handleTrackChange(_ token: String) {
+        guard token != lastTrackToken else { return }
+        lastTrackToken = token
+        if isScrubbing {
+            isScrubbing = false
+            syncTimer()
+            DispatchQueue.main.async { [weak self] in
+                self?.onScrubCancelled?()
+            }
+        }
+    }
+
+    private func fraction(for event: NSEvent) -> Double? {
+        guard bounds.width > 0, duration > 0 else { return nil }
+        let x = convert(event.locationInWindow, from: nil).x
+        return max(0, min(1, Double(x / bounds.width)))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let p = fraction(for: event) else { return }
+        isScrubbing = true
+        scrubFraction = p
+        needsDisplay = true
+        syncTimer()
+        onScrubChanged?(p)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isScrubbing, let p = fraction(for: event) else { return }
+        scrubFraction = p
+        needsDisplay = true
+        onScrubChanged?(p)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isScrubbing else { return }
+        let p = fraction(for: event) ?? scrubFraction
+        isScrubbing = false
+        scrubFraction = p
+        onScrubEnded?(p)
+        needsDisplay = true
+        syncTimer()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let h = min(bounds.height, barHeight)
+        let y = (bounds.height - h) / 2.0
+        let trackRect = NSRect(x: 0, y: y, width: bounds.width, height: h)
+        let radius = h / 2.0
+
+        NSGraphicsContext.current?.saveGraphicsState()
+        let trackPath = NSBezierPath(roundedRect: trackRect, xRadius: radius, yRadius: radius)
+        trackPath.addClip()
+        NSColor.white.withAlphaComponent(0.20).setFill()
+        trackRect.fill()
+
+        let frac = max(0, min(1, isScrubbing ? scrubFraction : (fractionProvider?() ?? 0)))
+        let fillW = bounds.width * CGFloat(frac)
+        if fillW > 0 {
+            let fillRect = NSRect(x: 0, y: y, width: fillW, height: h)
+            NSColor.white.withAlphaComponent(0.70).setFill()
+            NSBezierPath(roundedRect: fillRect, xRadius: radius, yRadius: radius).fill()
+        }
+        NSGraphicsContext.current?.restoreGraphicsState()
+    }
+
+    func syncTimer() {
+        let targetHeight: CGFloat = isScrubbing ? 9.5 : 5.5
+        let needsHeightAnim = abs(barHeight - targetHeight) >= 0.05
+        let needsTick = window != nil && (needsHeightAnim || (isPlaying && !isScrubbing))
+        if needsTick {
+            if tickTimer == nil {
+                let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+                    self?.stepFrame()
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                tickTimer = timer
+            }
+        } else {
+            tickTimer?.invalidate()
+            tickTimer = nil
+        }
+    }
+
+    private func stepFrame() {
+        let targetHeight: CGFloat = isScrubbing ? 9.5 : 5.5
+        if abs(barHeight - targetHeight) >= 0.05 {
+            barHeight += (targetHeight - barHeight) * 0.40
+        } else {
+            barHeight = targetHeight
+        }
+        needsDisplay = true
+        syncTimer()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            tickTimer?.invalidate()
+            tickTimer = nil
+            barHeight = 5.5
+            if isScrubbing {
+                isScrubbing = false
+                DispatchQueue.main.async { [weak self] in
+                    self?.onScrubCancelled?()
+                }
+            }
+        } else {
+            syncTimer()
+            needsDisplay = true
+        }
+    }
+
+    deinit {
+        tickTimer?.invalidate()
     }
 }
