@@ -34,7 +34,7 @@ public enum PlaybackSync {
 
     /// Position extrapolated from the anchor, clamped to [0, duration].
     public static func position(anchor: Double, anchorTime: Date, now: Date, isPlaying: Bool, duration: Double) -> Double {
-        let raw = anchor + (isPlaying ? now.timeIntervalSince(anchorTime) : 0)
-        return max(0, min(max(0.1, duration), raw))
+        let elapsed = isPlaying ? max(0, now.timeIntervalSince(anchorTime)) : 0
+        return max(0, min(max(0.1, duration), anchor + elapsed))
     }
 }
