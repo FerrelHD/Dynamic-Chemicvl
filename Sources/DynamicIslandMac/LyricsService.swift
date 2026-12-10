@@ -63,11 +63,11 @@ public class LyricsService {
         return URL(string: "\(base)?\(query)")
     }
 
-    private func getJSON(_ url: URL?, _ done: @escaping (Any?, Int) -> Void) {
+    private func getJSON(_ url: URL?, timeout: TimeInterval = 4, _ done: @escaping (Any?, Int) -> Void) {
         guard let url = url else { done(nil, 0); return }
         var req = URLRequest(url: url)
         req.setValue("DynamicIslandMac/1.0 (Macintosh; Intel Mac OS X 12_7_6)", forHTTPHeaderField: "User-Agent")
-        req.timeoutInterval = 4
+        req.timeoutInterval = timeout
         URLSession.shared.dataTask(with: req) { data, response, _ in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard let data = data,
@@ -463,7 +463,61 @@ public class LyricsService {
             }
         }
 
-        nextExact(0)
+        if LyricsService.shouldTryWordSync(title: rawTitle, artist: artist) {
+            self.fetchLyricsPlus(title: cleanTitle, artist: artist, album: albumParam, duration: duration) { res in
+                if let res = res {
+                    done(res, true)
+                    return
+                }
+                nextExact(0)
+            }
+        } else {
+            nextExact(0)
+        }
+    }
+
+    private static let lyricsPlusMirrors: [String] = [
+        "https://lyricsplus.binimum.org",
+        "https://lyricsplus.prjktla.my.id"
+    ]
+
+    private func fetchLyricsPlus(title: String, artist: String, album: String, duration: Double,
+                                 done: @escaping (LyricsResult?) -> Void) {
+        var params: [(String, String)] = [
+            ("title", title),
+            ("artist", artist)
+        ]
+        if !album.isEmpty { params.append(("album", album)) }
+        if duration >= 1 && duration <= 3600 {
+            params.append(("duration", String(Int(duration.rounded()))))
+        }
+        params.append(("source", "apple,lyricsplus,musixmatch"))
+
+        func tryMirror(_ i: Int) {
+            guard i < LyricsService.lyricsPlusMirrors.count else {
+                done(nil)
+                return
+            }
+            let url = self.makeURL("\(LyricsService.lyricsPlusMirrors[i])/v2/lyrics/get", params)
+            self.getJSON(url, timeout: 2.5) { json, code in
+                if code == 200 {
+                    if let obj = json as? [String: Any],
+                       let parsed = LyricsService.parseLyricsPlus(obj, expectedTitle: title, expectedArtist: artist, expectedDuration: duration) {
+                        done(parsed)
+                    } else {
+                        done(nil)
+                    }
+                    return
+                }
+                if code == 0 || code >= 500 || code == 429 {
+                    tryMirror(i + 1)
+                    return
+                }
+                done(nil)
+            }
+        }
+
+        tryMirror(0)
     }
     
     public static func parseLRC(_ lrc: String) -> [LyricLine] {
