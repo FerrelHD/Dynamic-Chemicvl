@@ -1,17 +1,33 @@
 import Foundation
 
+/// A single word or syllable within a synced lyric line.
+public struct LyricWord: Equatable {
+    public let start: Double
+    public let end: Double
+    public let text: String
+
+    public init(start: Double, end: Double, text: String) {
+        self.start = start
+        self.end = end
+        self.text = text
+    }
+}
+
 public struct LyricLine: Identifiable, Equatable {
     public let id = UUID()
     public let timestamp: Double
     public let text: String
+    public let words: [LyricWord]
 
-    public init(timestamp: Double, text: String) {
+    public init(timestamp: Double, text: String, words: [LyricWord] = []) {
         self.timestamp = timestamp
         self.text = text
+        self.words = words
     }
 
     /// Empty text = instrumental break, drawn as Apple-Music-style "• • •".
     public var isInterlude: Bool { text.isEmpty }
+    public var hasWordTiming: Bool { !words.isEmpty }
 }
 
 // MARK: - Lyric timing helpers (pure, Foundation-only so Tests/LyricTimelineCheck.swift compiles it alone)
@@ -44,5 +60,11 @@ public enum LyricTimeline {
         let end = idx + 1 < lines.count ? lines[idx + 1].timestamp : start + fallbackLength
         guard end > start else { return 1 }
         return max(0, min(1, (position - start) / (end - start)))
+    }
+
+    /// 0...1 progress through a word or syllable at `position`.
+    public static func wordProgress(_ word: LyricWord, at position: Double) -> Double {
+        guard word.end > word.start else { return position >= word.start ? 1 : 0 }
+        return max(0, min(1, (position - word.start) / (word.end - word.start)))
     }
 }
