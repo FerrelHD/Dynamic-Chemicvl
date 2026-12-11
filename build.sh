@@ -8,6 +8,8 @@ SDK_PATH=$(xcrun --show-sdk-path)
 APP_NAME="NotchFlow"
 VERSION="1.0.0"
 OUTPUT="DynamicIslandMac"
+HOST_ARCH="$(uname -m)"
+HOST_TARGET="${HOST_ARCH}-apple-macos12.0"
 
 # Wraps a compiled binary into $APP_NAME.app and ad-hoc signs it.
 bundle_app() {
@@ -26,20 +28,20 @@ bundle_app() {
 case "$1" in
   run)
     echo "🔨 Compiling $APP_NAME for local architecture..."
-    swiftc -O -sdk "$SDK_PATH" -target "x86_64-apple-macos12.0" Sources/DynamicIslandMac/*.swift -o "$OUTPUT"
+    swiftc -O -sdk "$SDK_PATH" -target "$HOST_TARGET" Sources/DynamicIslandMac/*.swift -o "$OUTPUT"
     echo "🚀 Launching $APP_NAME..."
     ./"$OUTPUT"
     ;;
   build)
     echo "🔨 Compiling $APP_NAME..."
-    swiftc -O -sdk "$SDK_PATH" -target "x86_64-apple-macos12.0" Sources/DynamicIslandMac/*.swift -o "$OUTPUT"
+    swiftc -O -sdk "$SDK_PATH" -target "$HOST_TARGET" Sources/DynamicIslandMac/*.swift -o "$OUTPUT"
     echo "✅ Successfully built: $DIR/$OUTPUT ($(du -h "$OUTPUT" | cut -f1))"
     ;;
   dev)
     # Fast preview: unoptimized, host arch only, bundled and relaunched. Not for distribution.
-    echo "⚡ Dev build (-Onone, x86_64)..."
+    echo "⚡ Dev build (-Onone, $HOST_ARCH)..."
     mkdir -p .build/dev
-    swiftc -Onone -sdk "$SDK_PATH" -target "x86_64-apple-macos12.0" Sources/DynamicIslandMac/*.swift -o .build/dev/$APP_NAME
+    swiftc -Onone -sdk "$SDK_PATH" -target "$HOST_TARGET" Sources/DynamicIslandMac/*.swift -o .build/dev/$APP_NAME
     bundle_app .build/dev/$APP_NAME
     pkill -x "$APP_NAME" || true
     sleep 1
