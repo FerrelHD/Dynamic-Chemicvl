@@ -25,6 +25,14 @@ bundle_app() {
     codesign --force --deep -s - "$APP_BUNDLE"
 }
 
+run_check() {
+    local name="$1"
+    shift
+    echo "🧪 Running $name..."
+    swiftc -Onone -sdk "$SDK_PATH" -target "$HOST_TARGET" "$@" -o ".build/tests/$name"
+    ".build/tests/$name"
+}
+
 case "$1" in
   run)
     echo "🔨 Compiling $APP_NAME for local architecture..."
@@ -47,6 +55,26 @@ case "$1" in
     sleep 1
     open "$APP_NAME.app"
     echo "✅ Dev build running: $DIR/$APP_NAME.app"
+    ;;
+  test)
+    mkdir -p .build/tests
+    run_check BrightnessCheck Sources/DynamicIslandMac/BrightnessService.swift Tests/BrightnessCheck.swift
+    run_check CalendarSyncCheck Sources/DynamicIslandMac/CalendarSyncService.swift Tests/CalendarSyncCheck.swift
+    run_check CameraMirrorCheck Sources/DynamicIslandMac/CameraMirrorService.swift Tests/CameraMirrorCheck.swift
+    run_check ColorFormattingCheck Sources/DynamicIslandMac/ColorPickerService.swift Tests/ColorFormattingCheck.swift
+    run_check DominantColorCheck Sources/DynamicIslandMac/DominantColor.swift Tests/DominantColorCheck.swift
+    run_check DownloadsWatcherCheck Sources/DynamicIslandMac/DownloadsWatcherService.swift Tests/DownloadsWatcherCheck.swift
+    run_check LyricTimelineCheck Sources/DynamicIslandMac/LyricTimeline.swift Tests/LyricTimelineCheck.swift
+    run_check MediaLyricsCheck Sources/DynamicIslandMac/TitleMatching.swift Sources/DynamicIslandMac/LyricTimeline.swift Sources/DynamicIslandMac/PlaybackSync.swift Sources/DynamicIslandMac/LyricsService.swift Sources/DynamicIslandMac/MediaService.swift Tests/MediaLyricsCheck.swift
+    run_check PixelSpriteCheck Sources/DynamicIslandMac/PixelSprite.swift Tests/PixelSpriteCheck.swift
+    run_check PlaybackSyncCheck Sources/DynamicIslandMac/PlaybackSync.swift Tests/PlaybackSyncCheck.swift
+    APP_SOURCES=()
+    for f in Sources/DynamicIslandMac/*.swift; do
+        [ "$(basename "$f")" = "main.swift" ] && continue
+        APP_SOURCES+=("$f")
+    done
+    run_check CalendarGridCheck "${APP_SOURCES[@]}" Tests/CalendarGridCheck.swift
+    echo "✅ All 11 checks passed!"
     ;;
   universal)
     echo "🔨 Compiling Universal Binary (x86_64 + arm64)..."
@@ -86,6 +114,6 @@ case "$1" in
     echo "🧹 Clean complete."
     ;;
   *)
-    echo "Usage: ./build.sh [run | build | dev | universal | app | dmg | clean]"
+    echo "Usage: ./build.sh [run | build | dev | test | universal | app | dmg | clean]"
     ;;
 esac
