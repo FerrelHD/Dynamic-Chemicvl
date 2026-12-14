@@ -74,7 +74,8 @@ case "$1" in
         APP_SOURCES+=("$f")
     done
     run_check CalendarGridCheck "${APP_SOURCES[@]}" Tests/CalendarGridCheck.swift
-    echo "✅ All 11 checks passed!"
+    run_check NotificationParserCheck "${APP_SOURCES[@]}" Tests/NotificationParserCheck.swift
+    echo "✅ All 12 checks passed!"
     ;;
   universal)
     echo "🔨 Compiling Universal Binary (x86_64 + arm64)..."
