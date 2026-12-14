@@ -114,6 +114,9 @@ public struct SettingsWindowView: View {
         }
         .frame(minWidth: 780, minHeight: 520)
         .foregroundColor(.white)
+        .onAppear {
+            state.syncCalendarAuthorizationState()
+        }
     }
     
     // MARK: - Sidebar View
@@ -428,7 +431,7 @@ public struct SettingsWindowView: View {
                             .clipShape(Capsule())
                             .buttonStyle(.plain)
                         }
-                    } else if CalendarSyncService.shared.authorizationStatus == .notDetermined {
+                    } else if state.calendarAuthStatus == .notDetermined {
                         Button("Connect") {
                             state.requestCalendarSyncAccess()
                         }
@@ -457,10 +460,19 @@ public struct SettingsWindowView: View {
                 
                 Divider().background(Color.white.opacity(0.08)).padding(.leading, 16)
                 
-                settingRow(title: "Next Meeting Pill in Notch", subtitle: "Show countdown and one-click Join button up to 15m before meetings") {
+                settingRow(title: "Next Meeting Pill in Notch", subtitle: "Show countdown & one-click Join up to 15m before meetings (overrides music within 5m)") {
                     customToggle(isOn: Binding(
                         get: { state.isNextMeetingPillEnabled },
                         set: { state.setNextMeetingPillEnabled($0) }
+                    ))
+                }
+                
+                Divider().background(Color.white.opacity(0.08)).padding(.leading, 16)
+                
+                settingRow(title: "Include Birthdays & Subscribed", subtitle: "Show holiday, birthday, and subscribed calendars") {
+                    customToggle(isOn: Binding(
+                        get: { state.includeSubscribedCalendars },
+                        set: { state.setIncludeSubscribedCalendars($0) }
                     ))
                 }
                 
@@ -984,7 +996,7 @@ public struct SettingsWindowView: View {
                 Divider().background(Color.white.opacity(0.08)).padding(.leading, 16)
                 
                 settingRow(title: "Apple Calendar (EventKit)", subtitle: "Reads upcoming events and meeting join links for the Calendar tab & Next Meeting pill") {
-                    let calAuth = CalendarSyncService.shared.authorizationStatus
+                    let calAuth = state.calendarAuthStatus
                     HStack(spacing: 6) {
                         if calAuth == .notDetermined {
                             Button("Connect") {

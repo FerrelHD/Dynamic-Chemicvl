@@ -4,6 +4,7 @@ import SwiftUI
 import AppKit
 import IOBluetooth
 import ServiceManagement
+import EventKit
 
 public enum IslandMode: Equatable {
     case compact
@@ -327,6 +328,9 @@ public class IslandState: ObservableObject {
             if activeTab != .stats && isCameraMirrorActive {
                 stopCameraMirror()
             }
+            if activeTab == .calendar {
+                syncCalendarAuthorizationState()
+            }
             if activeTab == .devices {
                 refreshConnectedDevices()
             } else if activeTab == .shelf {
@@ -439,12 +443,12 @@ public class IslandState: ObservableObject {
         }
         if isTimerRunning {
             return (width: 170, height: 30)
+        } else if shouldShowMeetingPillInCompact, let meeting = upcomingMeeting {
+            let joinExtra: CGFloat = meeting.event.meetingURL != nil ? 44 : 0
+            return (width: max(210, min(305, 130 + CGFloat(meeting.event.title.count) * 5.2 + joinExtra)), height: 30)
         } else if isPlaying {
             let titleLen = CGFloat(trackTitle.count)
             return (width: max(185, min(270, 155 + titleLen * 3.4)), height: 30)
-        } else if isNextMeetingPillEnabled, let meeting = upcomingMeeting {
-            let joinExtra: CGFloat = meeting.event.meetingURL != nil ? 44 : 0
-            return (width: max(210, min(305, 130 + CGFloat(meeting.event.title.count) * 5.2 + joinExtra)), height: 30)
         } else {
             let hasLeadingIcon = (idleLeadingIcon == .mascot && isMascotEnabled) || idleLeadingIcon == .battery
             let micExtra: CGFloat = isMicActiveInUse ? 12 : 0
@@ -800,9 +804,16 @@ public class IslandState: ObservableObject {
         } else {
             self.isNextMeetingPillEnabled = true
         }
-        if CalendarSyncService.shared.isAuthorized {
-            startCalendarSyncRuntime()
+        self.isCalendarBannerDismissed = UserDefaults.standard.bool(forKey: calendarBannerDismissedStorageKey)
+        self.includeSubscribedCalendars = UserDefaults.standard.bool(forKey: includeSubscribedCalendarsStorageKey)
+        appActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.syncCalendarAuthorizationState()
         }
+        syncCalendarAuthorizationState()
         checkLaunchAtLoginStatus()
         
         // Zero-flash launch greeting setup: prepare centered Notchy and hide clock from initial frame
@@ -1020,10 +1031,13 @@ public class IslandState: ObservableObject {
             // Smart Dynamic Context: Contextual Routing matching active Compact Live Activity
             if isTimerRunning {
                 activeTab = .timer
+            } else if shouldShowMeetingPillInCompact {
+                activeTab = .calendar
             } else if isPlaying {
                 activeTab = .music
-            } else if isNextMeetingPillEnabled && upcomingMeeting != nil {
-                activeTab = .calendar
+            }
+            if activeTab == .calendar {
+                syncCalendarAuthorizationState()
             }
             
             onModeChangedToExpanded?()
@@ -2516,12 +2530,28 @@ public class IslandState: ObservableObject {
     private let calendarEventsStorageKey = "DynamicIsland_QuickCalendarEvents"
     
     // Apple Calendar (EventKit) Sync & Next Meeting Pill
+    @Published public var calendarAuthStatus: EKAuthorizationStatus = CalendarSyncService.shared.authorizationStatus
     @Published public var isCalendarAuthorized: Bool = CalendarSyncService.shared.isAuthorized
     @Published public var isNextMeetingPillEnabled: Bool = true
+    @Published public var isCalendarBannerDismissed: Bool = false
+    @Published public var includeSubscribedCalendars: Bool = false
     @Published public var syncedCalendarEvents: [SyncedCalendarEvent] = []
     @Published public var upcomingMeeting: UpcomingMeetingAlert? = nil
     private let nextMeetingPillStorageKey = "notchflow_next_meeting_pill"
+    private let calendarBannerDismissedStorageKey = "notchflow_calendar_banner_dismissed"
+    private let includeSubscribedCalendarsStorageKey = "notchflow_calendar_include_subscribed"
     private var calendarRefreshTimer: Timer?
+    private var calendarFetchGeneration: Int = 0
+    private var lastCalendarFetchDate: Date = .distantPast
+    private var lastCalendarFetchDay: String = ""
+    private var appActiveObserver: NSObjectProtocol?
+
+    public var shouldShowMeetingPillInCompact: Bool {
+        guard isNextMeetingPillEnabled, let meeting = upcomingMeeting else { return false }
+        if isTimerRunning { return false }
+        if isPlaying { return meeting.isUrgent }
+        return true
+    }
     
     private static let yyyyMMddFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -2547,7 +2577,7 @@ public class IslandState: ObservableObject {
     public var syncedEventsForSelectedDate: [SyncedCalendarEvent] {
         let target = selectedDateString
         return syncedCalendarEvents
-            .filter { $0.dateString == target }
+            .filter { $0.coveredDates.contains(target) }
             .sorted { lhs, rhs in
                 if lhs.isAllDay != rhs.isAllDay {
                     return lhs.isAllDay
@@ -2561,7 +2591,7 @@ public class IslandState: ObservableObject {
         if quickCalendarEvents.contains(where: { $0.dateString == dStr }) {
             return true
         }
-        return syncedCalendarEvents.contains(where: { $0.dateString == dStr })
+        return syncedCalendarEvents.contains(where: { $0.coveredDates.contains(dStr) })
     }
     
     public func setNextMeetingPillEnabled(_ enabled: Bool) {
@@ -2570,14 +2600,56 @@ public class IslandState: ObservableObject {
         }
         UserDefaults.standard.set(enabled, forKey: nextMeetingPillStorageKey)
     }
+
+    public func dismissCalendarBanner() {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            isCalendarBannerDismissed = true
+        }
+        UserDefaults.standard.set(true, forKey: calendarBannerDismissedStorageKey)
+        triggerHaptic(.generic)
+    }
+
+    public func setIncludeSubscribedCalendars(_ enabled: Bool) {
+        includeSubscribedCalendars = enabled
+        UserDefaults.standard.set(enabled, forKey: includeSubscribedCalendarsStorageKey)
+        if isCalendarAuthorized {
+            refreshSyncedCalendarEvents()
+        }
+    }
+
+    public func syncCalendarAuthorizationState() {
+        let status = CalendarSyncService.shared.authorizationStatus
+        let authorized = CalendarSyncService.shared.isAuthorized
+        if calendarAuthStatus != status {
+            calendarAuthStatus = status
+        }
+        if isCalendarAuthorized != authorized {
+            isCalendarAuthorized = authorized
+        }
+
+        if authorized {
+            if calendarRefreshTimer == nil {
+                startCalendarSyncRuntime()
+            } else if Date().timeIntervalSince(lastCalendarFetchDate) > 60 {
+                refreshSyncedCalendarEvents()
+            }
+        } else {
+            calendarRefreshTimer?.invalidate()
+            calendarRefreshTimer = nil
+            calendarFetchGeneration += 1
+            if !syncedCalendarEvents.isEmpty {
+                syncedCalendarEvents = []
+            }
+            if upcomingMeeting != nil {
+                upcomingMeeting = nil
+            }
+        }
+    }
     
     public func requestCalendarSyncAccess() {
-        CalendarSyncService.shared.requestAccess { [weak self] granted in
-            guard let self = self else { return }
-            self.isCalendarAuthorized = CalendarSyncService.shared.isAuthorized
-            if granted && self.isCalendarAuthorized {
-                self.startCalendarSyncRuntime()
-            }
+        NSApp.activate(ignoringOtherApps: true)
+        CalendarSyncService.shared.requestAccess { [weak self] _ in
+            self?.syncCalendarAuthorizationState()
         }
     }
     
@@ -2590,26 +2662,44 @@ public class IslandState: ObservableObject {
         if calendarRefreshTimer == nil {
             calendarRefreshTimer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
                 guard let self = self else { return }
-                self.upcomingMeeting = CalendarSyncHelper.upcomingMeeting(from: self.syncedCalendarEvents)
+                let now = Date()
+                self.upcomingMeeting = CalendarSyncHelper.upcomingMeeting(from: self.syncedCalendarEvents, now: now)
+                let todayStr = Self.yyyyMMddFormatter.string(from: now)
+                if todayStr != self.lastCalendarFetchDay || now.timeIntervalSince(self.lastCalendarFetchDate) >= 15 * 60 {
+                    self.refreshSyncedCalendarEvents()
+                }
             }
         }
     }
     
     public func refreshSyncedCalendarEvents() {
-        isCalendarAuthorized = CalendarSyncService.shared.isAuthorized
-        guard isCalendarAuthorized else {
+        let status = CalendarSyncService.shared.authorizationStatus
+        let authorized = CalendarSyncService.shared.isAuthorized
+        if calendarAuthStatus != status {
+            calendarAuthStatus = status
+        }
+        if isCalendarAuthorized != authorized {
+            isCalendarAuthorized = authorized
+        }
+        guard authorized else {
             syncedCalendarEvents = []
             upcomingMeeting = nil
             return
         }
+        calendarFetchGeneration += 1
+        let gen = calendarFetchGeneration
         let targetMonth = calendarDisplayedMonth
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let events = CalendarSyncService.shared.fetchEvents(around: targetMonth)
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.syncedCalendarEvents = events
-                self.upcomingMeeting = CalendarSyncHelper.upcomingMeeting(from: events)
-            }
+        let includeSub = includeSubscribedCalendars
+        CalendarSyncService.shared.fetchEventsAsync(
+            around: targetMonth,
+            includeSubscribedAndBirthdays: includeSub
+        ) { [weak self] events in
+            guard let self = self, self.calendarFetchGeneration == gen else { return }
+            let now = Date()
+            self.lastCalendarFetchDate = now
+            self.lastCalendarFetchDay = Self.yyyyMMddFormatter.string(from: now)
+            self.syncedCalendarEvents = events
+            self.upcomingMeeting = CalendarSyncHelper.upcomingMeeting(from: events, now: now)
         }
     }
     

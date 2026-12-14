@@ -1327,30 +1327,7 @@ public struct DynamicIslandView: View {
                         .foregroundColor(.white)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            } else if state.isPlaying {
-                HStack(spacing: 8) {
-                    if let art = state.artworkImage {
-                        Image(nsImage: art)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 17, height: 17)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    } else {
-                        Image(systemName: "music.note")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                            .foregroundColor(.pink)
-                    }
-                    
-                    Text(state.trackTitle)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                    
-                    waveformView(height: 12)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                .padding(.horizontal, 14)
-            } else if state.isNextMeetingPillEnabled, let meeting = state.upcomingMeeting {
+            } else if state.shouldShowMeetingPillInCompact, let meeting = state.upcomingMeeting {
                 let calColor = Color(
                     red: meeting.event.colorRGB.red,
                     green: meeting.event.colorRGB.green,
@@ -1392,6 +1369,29 @@ public struct DynamicIslandView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 .padding(.horizontal, 12)
+            } else if state.isPlaying {
+                HStack(spacing: 8) {
+                    if let art = state.artworkImage {
+                        Image(nsImage: art)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 17, height: 17)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    } else {
+                        Image(systemName: "music.note")
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .foregroundColor(.pink)
+                    }
+                    
+                    Text(state.trackTitle)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    
+                    waveformView(height: 12)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .padding(.horizontal, 14)
             } else {
                 // Living Notch Idle State: Animated Mascot / Battery Ring + Digital Clock
                 let hasLeadingIcon = (state.idleLeadingIcon == .mascot && state.isMascotEnabled) || state.idleLeadingIcon == .battery
@@ -1425,7 +1425,7 @@ public struct DynamicIslandView: View {
                 .padding(.horizontal, hasLeadingIcon ? 12 : 8)
             }
         }
-        .frame(height: 28, alignment: .center)
+        .frame(height: state.shouldShowMeetingPillInCompact ? 30 : 28, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .top)
     }
     
@@ -2835,7 +2835,7 @@ public struct DynamicIslandView: View {
                 // Quick Event Input (Title + Add)
                 HStack(alignment: .center, spacing: 5) {
                     AutoWrapTextField(
-                        placeholder: "Add event...",
+                        placeholder: state.isCalendarAuthorized ? "Add local note..." : "Add event...",
                         text: $state.newCalendarEventTitle,
                         fontSize: 10.5,
                         fontWeight: .medium,
@@ -2872,8 +2872,8 @@ public struct DynamicIslandView: View {
                         )
                 )
 
-                if !state.isCalendarAuthorized {
-                    let calStatus = CalendarSyncService.shared.authorizationStatus
+                if !state.isCalendarAuthorized && !state.isCalendarBannerDismissed {
+                    let calStatus = state.calendarAuthStatus
                     HStack(spacing: 6) {
                         Image(systemName: "calendar.badge.clock")
                             .font(.system(size: 10, weight: .semibold))
@@ -2910,6 +2910,12 @@ public struct DynamicIslandView: View {
                             }
                             .buttonStyle(.plain)
                         }
+                        Button(action: { state.dismissCalendarBanner() }) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundColor(.white.opacity(0.45))
+                        }
+                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
@@ -2939,7 +2945,10 @@ public struct DynamicIslandView: View {
                             .padding(.top, 14)
                         } else {
                             ForEach(syncedEvents) { ev in
-                                SyncedCalendarEventRowView(event: ev) { url in
+                                SyncedCalendarEventRowView(
+                                    event: ev,
+                                    displayTime: ev.displayTime(for: state.selectedDateString)
+                                ) { url in
                                     state.joinMeeting(url)
                                 }
                             }
@@ -4213,6 +4222,7 @@ private struct CameraMirrorCardView: View {
 
 private struct SyncedCalendarEventRowView: View {
     let event: SyncedCalendarEvent
+    let displayTime: String
     let onJoin: (URL) -> Void
 
     @State private var isRowHovered = false
@@ -4234,7 +4244,7 @@ private struct SyncedCalendarEventRowView: View {
                     .lineLimit(1)
 
                 HStack(spacing: 4) {
-                    Text(event.timeString)
+                    Text(displayTime)
                         .font(.system(size: 8, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundColor(.white.opacity(0.65))
