@@ -25,6 +25,7 @@ public struct SyncedCalendarEvent: Identifiable, Equatable {
     public let meetingURL: URL?
     public let dateString: String
     public let timeString: String
+    public let coveredDates: Set<String>
 
     public init(
         id: String,
@@ -36,7 +37,8 @@ public struct SyncedCalendarEvent: Identifiable, Equatable {
         colorRGB: CalendarColorRGB = CalendarColorRGB(red: 0.0, green: 0.48, blue: 1.0),
         meetingURL: URL? = nil,
         dateString: String,
-        timeString: String
+        timeString: String,
+        coveredDates: Set<String>? = nil
     ) {
         self.id = id
         self.title = title
@@ -48,6 +50,12 @@ public struct SyncedCalendarEvent: Identifiable, Equatable {
         self.meetingURL = meetingURL
         self.dateString = dateString
         self.timeString = timeString
+        self.coveredDates = coveredDates ?? [dateString]
+    }
+
+    public func displayTime(for targetDateString: String) -> String {
+        if isAllDay { return "All Day" }
+        return dateString == targetDateString ? timeString : "Continues"
     }
 }
 
@@ -55,11 +63,13 @@ public struct UpcomingMeetingAlert: Equatable {
     public let event: SyncedCalendarEvent
     public let badgeText: String
     public let isLive: Bool
+    public let isUrgent: Bool
 
-    public init(event: SyncedCalendarEvent, badgeText: String, isLive: Bool) {
+    public init(event: SyncedCalendarEvent, badgeText: String, isLive: Bool, isUrgent: Bool = false) {
         self.event = event
         self.badgeText = badgeText
         self.isLive = isLive
+        self.isUrgent = isUrgent
     }
 }
 
@@ -131,10 +141,41 @@ public enum CalendarSyncHelper {
 
         guard let next = matching.first else { return nil }
         if next.startDate <= now {
-            return UpcomingMeetingAlert(event: next, badgeText: "Now", isLive: true)
+            return UpcomingMeetingAlert(event: next, badgeText: "Now", isLive: true, isUrgent: true)
         }
         let mins = max(1, Int(ceil(next.startDate.timeIntervalSince(now) / 60.0)))
-        return UpcomingMeetingAlert(event: next, badgeText: "in \(mins)m", isLive: false)
+        return UpcomingMeetingAlert(event: next, badgeText: "in \(mins)m", isLive: false, isUrgent: mins <= 5)
+    }
+
+    public static func coveredDateStrings(
+        startDate: Date,
+        endDate: Date,
+        isAllDay: Bool,
+        calendar: Calendar = .current
+    ) -> [String] {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+
+        let startDay = calendar.startOfDay(for: startDate)
+        let effectiveEnd: Date
+        if endDate > startDate && calendar.startOfDay(for: endDate) == endDate {
+            effectiveEnd = endDate.addingTimeInterval(-1)
+        } else {
+            effectiveEnd = endDate
+        }
+        let endDay = max(startDay, calendar.startOfDay(for: effectiveEnd))
+
+        var result: [String] = []
+        var cursor = startDay
+        for _ in 0..<60 {
+            result.append(formatter.string(from: cursor))
+            if cursor >= endDay { break }
+            guard let nextDay = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+            cursor = nextDay
+        }
+        return result
     }
 }
 
@@ -142,6 +183,7 @@ public class CalendarSyncService {
     public static let shared = CalendarSyncService()
 
     private let store = EKEventStore()
+    private let eventStoreQueue = DispatchQueue(label: "com.ferrel.notchflow.calendar.eventkit", qos: .userInitiated)
     private var storeObserver: NSObjectProtocol?
 
     private static let dateFormatter: DateFormatter = {
@@ -174,8 +216,43 @@ public class CalendarSyncService {
         }
     }
 
-    public func fetchEvents(around monthDate: Date) -> [SyncedCalendarEvent] {
+    public func fetchEvents(around monthDate: Date, includeSubscribedAndBirthdays: Bool = false) -> [SyncedCalendarEvent] {
+        eventStoreQueue.sync {
+            fetchEventsLocked(around: monthDate, includeSubscribedAndBirthdays: includeSubscribedAndBirthdays)
+        }
+    }
+
+    public func fetchEventsAsync(
+        around monthDate: Date,
+        includeSubscribedAndBirthdays: Bool = false,
+        completion: @escaping ([SyncedCalendarEvent]) -> Void
+    ) {
+        eventStoreQueue.async { [weak self] in
+            let events = self?.fetchEventsLocked(
+                around: monthDate,
+                includeSubscribedAndBirthdays: includeSubscribedAndBirthdays
+            ) ?? []
+            DispatchQueue.main.async {
+                completion(events)
+            }
+        }
+    }
+
+    private func fetchEventsLocked(around monthDate: Date, includeSubscribedAndBirthdays: Bool) -> [SyncedCalendarEvent] {
         guard isAuthorized else { return [] }
+
+        let targetCalendars: [EKCalendar]?
+        if includeSubscribedAndBirthdays {
+            targetCalendars = nil
+        } else {
+            let filtered = store.calendars(for: .event).filter {
+                $0.type != .subscription && $0.type != .birthday
+            }
+            if filtered.isEmpty {
+                return []
+            }
+            targetCalendars = filtered
+        }
 
         let cal = Calendar.current
         let now = Date()
@@ -191,7 +268,7 @@ public class CalendarSyncService {
             now.addingTimeInterval(24 * 3600)
         )
 
-        let predicate = store.predicateForEvents(withStart: windowStart, end: windowEnd, calendars: nil)
+        let predicate = store.predicateForEvents(withStart: windowStart, end: windowEnd, calendars: targetCalendars)
         let ekEvents = store.events(matching: predicate)
 
         return ekEvents.compactMap { ev in
@@ -208,6 +285,12 @@ public class CalendarSyncService {
             let timeStr = ev.isAllDay ? "All Day" : Self.timeFormatter.string(from: start)
             let meetingURL = CalendarSyncHelper.extractMeetingURL(url: ev.url, location: ev.location, notes: ev.notes)
             let color = extractRGB(from: ev.calendar?.cgColor)
+            let covered = Set(CalendarSyncHelper.coveredDateStrings(
+                startDate: start,
+                endDate: end,
+                isAllDay: ev.isAllDay,
+                calendar: cal
+            ))
             let stableID = "\(ev.eventIdentifier ?? UUID().uuidString)_\(Int(start.timeIntervalSince1970))"
 
             return SyncedCalendarEvent(
@@ -220,7 +303,8 @@ public class CalendarSyncService {
                 colorRGB: color,
                 meetingURL: meetingURL,
                 dateString: dateStr,
-                timeString: timeStr
+                timeString: timeStr,
+                coveredDates: covered
             )
         }
     }
